@@ -58,6 +58,18 @@ DATA_DIR = "./data"
 OUTPUT_DIR = "./outputs"
 MODELS_DIR = "./models"
 
+# Live tracking with real Sentinel data (Google Earth Engine)
+# Processed at 30 m over a focused hotspot: the full Konkan box above at 30 m
+# would be ~60M pixels per pass. Add further regions the same way.
+LIVE_REGION = {
+    "name":         "Mumbai–Thane creeks",
+    "lat_bounds":   (18.85, 19.50),
+    "lng_bounds":   (72.75, 73.10),
+    "resolution_m": 30,
+}
+LIVE_BACKFILL_DAYS = 120   # history processed on first start (builds the baseline)
+LIVE_POLL_HOURS    = 6     # how often to check Earth Engine for new passes
+
 # Global Mangrove Watch (GMW v3.0) settings
 GMW_CACHE_DIR = "./data/gmw_cache"   # cached clipped arrays go here
 USE_GMW_DATA  = True                  # set False to skip network attempt entirely

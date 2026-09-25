@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Leaf, Map, TrendingDown, AlertTriangle, Activity, Info, BarChart2, FlaskConical } from "lucide-react";
+import { Leaf, Map, TrendingDown, AlertTriangle, Activity, Info, BarChart2, FlaskConical, Radar } from "lucide-react";
 
 const NAV = [
   { href: "/",          label: "Dashboard", icon: BarChart2 },
+  { href: "/live",      label: "Live",      icon: Radar },
   { href: "/map",       label: "Map",       icon: Map },
   { href: "/changes",   label: "Changes",   icon: TrendingDown },
   { href: "/risk",      label: "Risk",      icon: AlertTriangle },

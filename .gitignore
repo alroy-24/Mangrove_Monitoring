@@ -34,6 +34,10 @@ yarn-error.log*
 build/
 dist/
 
+# Live-tracking alert database and Earth Engine mask cache
+backend/data/
+mangrove_loss_prediction/data/live_cache/
+
 # Env files
 .env
 .env.*

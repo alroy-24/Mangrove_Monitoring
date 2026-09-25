@@ -3,16 +3,31 @@ FastAPI backend for Mangrove Monitor — Vasai–Konkan Coast
 Serves pre-generated pipeline outputs as JSON + image endpoints.
 """
 
+import logging
 import sys
 import os
 import pickle
 import numpy as np
 import pandas as pd
+from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    datefmt="%Y-%m-%dT%H:%M:%S",
+)
+logger = logging.getLogger("mangrove_api")
 
 try:
     import shap as _shap
@@ -34,14 +49,35 @@ sys.path.insert(0, str(PROJECT_DIR))
 OUTPUT_DIR = PROJECT_DIR / "outputs"
 MODEL_DIR  = PROJECT_DIR / "models"
 
-app = FastAPI(title="Mangrove Monitor API", version="1.0.0")
+from live import router as live_router, on_startup as live_startup, on_shutdown as live_shutdown  # noqa: E402
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await live_startup()
+    yield
+    await live_shutdown()
+
+
+app = FastAPI(title="Mangrove Monitor API", version="1.0.0", lifespan=lifespan)
+
+_cors_raw = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=[o.strip() for o in _cors_raw.split(",")],
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+app.include_router(live_router)
+
+
+@app.exception_handler(Exception)
+async def _global_error_handler(request: Request, exc: Exception):
+    logger.exception("Unhandled error: %s %s", request.method, request.url.path)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+
 
 # ── Lazy-loaded model ─────────────────────────────────────────────────────────
 _model_bundle = None
@@ -53,6 +89,9 @@ def get_model():
         if model_path.exists():
             with open(model_path, "rb") as f:
                 _model_bundle = pickle.load(f)
+            logger.info("Model loaded from %s", model_path)
+        else:
+            logger.warning("Model not found at %s — using heuristic fallback", model_path)
     return _model_bundle
 
 # ── Static data (loaded once) ──────────────────────────────────────────────────
@@ -109,7 +148,12 @@ MODEL_INFO = {
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "region": "Vasai–Konkan Coast, Maharashtra"}
+    return {
+        "status": "ok",
+        "model_loaded": get_model() is not None,
+        "outputs_available": (OUTPUT_DIR / "features.csv").exists(),
+        "region": "Vasai–Konkan Coast, Maharashtra",
+    }
 
 
 @app.get("/api/coverage")
@@ -159,15 +203,15 @@ def model_info():
 
 
 class PredictRequest(BaseModel):
-    ndvi_trend: float              # -0.5 … 0.5
-    distance_to_urban: float       # 0 … 200
-    distance_to_coast: float       # 0 … 200
-    previous_loss_count: int       # 0 … 5
-    water_proximity: float         # -1.0 … 1.0
-    current_mangrove: int          # 0 or 1
-    aquaculture_proximity: float = 30.0   # 0 … 100
-    elevation_proxy: float        = 0.4   # 0 … 1
-    mangrove_fragmentation: int   = 0     # 0 or 1
+    ndvi_trend: float = Field(..., ge=-0.5, le=0.5)
+    distance_to_urban: float = Field(..., ge=0.0, le=200.0)
+    distance_to_coast: float = Field(..., ge=0.0, le=200.0)
+    previous_loss_count: int = Field(..., ge=0, le=5)
+    water_proximity: float = Field(..., ge=-1.0, le=1.0)
+    current_mangrove: int = Field(..., ge=0, le=1)
+    aquaculture_proximity: float = Field(default=30.0, ge=0.0, le=100.0)
+    elevation_proxy: float = Field(default=0.4, ge=0.0, le=1.0)
+    mangrove_fragmentation: int = Field(default=0, ge=0, le=1)
 
 
 @app.post("/api/predict")
@@ -235,6 +279,7 @@ def predict(req: PredictRequest):
         level, color = "High", "red"
         recommendation = "High risk of mangrove loss. Urgent conservation intervention recommended."
 
+    logger.info("predict risk_level=%s prob=%.1f", level, round(prob * 100, 1))
     return {
         "probability": round(prob * 100, 1),
         "risk_level": level,
@@ -491,10 +536,10 @@ def download_map(image_type: str):
 # ── Zone query endpoint ────────────────────────────────────────────────────────
 
 class ZoneQueryRequest(BaseModel):
-    lat_min: float
-    lat_max: float
-    lng_min: float
-    lng_max: float
+    lat_min: float = Field(..., ge=-90.0, le=90.0)
+    lat_max: float = Field(..., ge=-90.0, le=90.0)
+    lng_min: float = Field(..., ge=-180.0, le=180.0)
+    lng_max: float = Field(..., ge=-180.0, le=180.0)
 
 
 @app.post("/api/risk-zone-query")
@@ -539,6 +584,10 @@ def risk_zone_query(req: ZoneQueryRequest):
     else:
         dominant = "Low"
 
+    logger.info(
+        "zone-query lat=[%.2f,%.2f] lng=[%.2f,%.2f] dominant=%s area_ha=%.1f",
+        req.lat_min, req.lat_max, req.lng_min, req.lng_max, dominant, area_ha,
+    )
     return {
         "zone": {
             "lat_min": round(req.lat_min, 4),
