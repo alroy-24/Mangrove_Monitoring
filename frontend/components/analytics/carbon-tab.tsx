@@ -6,6 +6,7 @@ import {
   Tooltip, ResponsiveContainer, Legend,
 } from "recharts";
 import { Leaf, Wind, TrendingDown, Car } from "lucide-react";
+import { BASE } from "@/lib/api";
 
 interface CarbonData {
   yearly: Record<number, {
@@ -29,7 +30,7 @@ export default function CarbonTab() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch("http://localhost:8000/api/analytics/carbon")
+    fetch(`${BASE}/api/analytics/carbon`)
       .then((r) => r.json())
       .then(setData)
       .finally(() => setLoading(false));

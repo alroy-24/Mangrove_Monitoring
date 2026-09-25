@@ -6,6 +6,7 @@ import {
   ResponsiveContainer, LineChart, Line, Area, AreaChart,
   BarChart, Bar, ReferenceLine,
 } from "recharts";
+import { BASE } from "@/lib/api";
 
 interface CorrData {
   rainfall_vs_gain: { month: string; rainfall_mm: number; gain_px: number }[];
@@ -28,7 +29,7 @@ export default function CorrelationTab() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch("http://localhost:8000/api/analytics/correlations")
+    fetch(`${BASE}/api/analytics/correlations`)
       .then((r) => r.json())
       .then(setData)
       .finally(() => setLoading(false));

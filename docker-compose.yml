@@ -1,0 +1,34 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - CORS_ORIGINS=http://localhost:3000
+      - LOG_LEVEL=INFO
+    # Mount outputs/models as volumes so you can re-run the ML pipeline
+    # without rebuilding the image. Remove these for a fully immutable image.
+    volumes:
+      - ./mangrove_loss_prediction/outputs:/app/mangrove_loss_prediction/outputs
+      - ./mangrove_loss_prediction/models:/app/mangrove_loss_prediction/models
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        - NEXT_PUBLIC_API_URL=http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped

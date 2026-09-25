@@ -6,6 +6,7 @@ import {
   BarChart, Bar, XAxis, YAxis, Cell,
   Tooltip, ReferenceLine, ResponsiveContainer,
 } from "recharts";
+import { BASE } from "@/lib/api";
 
 type RiskLevel = "Low" | "Medium" | "High";
 
@@ -201,7 +202,7 @@ export default function PredictPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("http://localhost:8000/api/predict", {
+      const res = await fetch(`${BASE}/api/predict`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),

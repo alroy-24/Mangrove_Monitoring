@@ -6,6 +6,7 @@ import {
   Legend, PieChart, Pie, Cell,
 } from "recharts";
 import { Fish, Shield, TreePine, Sparkles } from "lucide-react";
+import { BASE } from "@/lib/api";
 
 interface EconData {
   yearly: Record<number, {
@@ -38,7 +39,7 @@ export default function EconomicTab() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch("http://localhost:8000/api/analytics/economic")
+    fetch(`${BASE}/api/analytics/economic`)
       .then((r) => r.json())
       .then(setData)
       .finally(() => setLoading(false));

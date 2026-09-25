@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Download, FileText, Image, Database, Map, CheckCircle, AlertCircle } from "lucide-react";
 
-const BASE = "http://localhost:8000";
+import { BASE } from "@/lib/api";
 
 interface DownloadItem {
   id: string;
