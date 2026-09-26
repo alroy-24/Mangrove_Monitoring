@@ -87,7 +87,7 @@ function DrawRect({ onComplete }: DrawRectProps) {
     click(e) {
       if (!startRef.current) {
         startRef.current = e.latlng;
-        const r = L.rectangle([e.latlng, e.latlng], {
+        const r = L.rectangle(L.latLngBounds(e.latlng, e.latlng), {
           color: "#16A34A", weight: 2, dashArray: "6 3", fillOpacity: 0.08,
         });
         r.addTo(map);

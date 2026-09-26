@@ -4,7 +4,8 @@ scikit-learn>=1.0
 matplotlib>=3.5
 seaborn>=0.12
 pillow>=9.0
-scipy>=1.7
+# <1.17: Windows Smart App Control blocks scipy 1.18's integrate/_vode DLL (breaks sklearn/shap imports)
+scipy>=1.7,<1.17
 tqdm>=4.60
 fastapi>=0.104.0
 uvicorn[standard]>=0.24.0

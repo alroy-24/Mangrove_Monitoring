@@ -244,6 +244,10 @@ class LiveMonitor:
                 self._ee_ready = True
                 self.preparing = False
 
+            if self.session.source.continuous:
+                # pick up passes that arrived while stopped, instead of idling a full poll interval first
+                await asyncio.to_thread(self.session.source.refresh)
+
             while self.running:
                 session = self.session
                 scene = await asyncio.to_thread(session.source.next_scene)

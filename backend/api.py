@@ -29,11 +29,22 @@ logging.basicConfig(
 )
 logger = logging.getLogger("mangrove_api")
 
-try:
-    import shap as _shap
-    SHAP_AVAILABLE = True
-except ImportError:
-    SHAP_AVAILABLE = False
+import importlib.util
+
+# shap costs ~60 MB when imported, and only /api/predict uses it: load on first use.
+SHAP_AVAILABLE = importlib.util.find_spec("shap") is not None
+_shap = None
+
+
+def _get_shap():
+    global _shap, SHAP_AVAILABLE
+    if _shap is None and SHAP_AVAILABLE:
+        try:
+            import shap
+            _shap = shap
+        except ImportError:        # e.g. a native dependency blocked by Windows Smart App Control
+            SHAP_AVAILABLE = False
+    return _shap
 
 FEATURE_NAMES = [
     "ndvi_trend", "distance_to_urban", "distance_to_coast",
@@ -247,9 +258,10 @@ def predict(req: PredictRequest):
         X_scaled = scaler.transform(X)
         prob = float(model.predict_proba(X_scaled)[0][1])
 
-        if SHAP_AVAILABLE:
+        shap = _get_shap()
+        if shap is not None:
             try:
-                explainer = _shap.TreeExplainer(model)
+                explainer = shap.TreeExplainer(model)
                 sv = explainer.shap_values(X_scaled)
                 # Binary classifier returns list [class0_shap, class1_shap]
                 vals = sv[1][0] if isinstance(sv, list) else sv[0]

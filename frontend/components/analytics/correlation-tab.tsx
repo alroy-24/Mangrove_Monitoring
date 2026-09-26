@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import {
   ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, LineChart, Line, Area, AreaChart,
-  BarChart, Bar, ReferenceLine,
+  ResponsiveContainer, Line, Area, AreaChart,
+  BarChart, Bar,
 } from "recharts";
 import { BASE } from "@/lib/api";
 
@@ -16,7 +16,6 @@ interface CorrData {
   correlation_coefficients: Record<string, number>;
 }
 
-const R_COLOR: Record<number, string> = {};
 function rLabel(r: number) {
   if (r >= 0.9) return { label: "Very Strong", color: "#16A34A" };
   if (r >= 0.7) return { label: "Strong",      color: "#0D9488" };

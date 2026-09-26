@@ -136,7 +136,6 @@ export default function DownloadTab() {
   }
 
   const visible = filter === "all" ? DOWNLOADS : DOWNLOADS.filter((d) => d.category === filter);
-  const catColors = { data: "blue", map: "green", report: "purple" } as const;
   const catBg = { data: "bg-blue-50 text-blue-600", map: "bg-accent-light text-accent", report: "bg-purple-50 text-purple-600" };
 
   return (

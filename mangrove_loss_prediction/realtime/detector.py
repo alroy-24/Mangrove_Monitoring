@@ -32,6 +32,7 @@ from scipy.ndimage import label, find_objects
 
 EIGHT_CONNECTED = np.ones((3, 3), dtype=bool)
 MAD_TO_SIGMA = 1.4826
+STRIP_ROWS = 128        # rows per strip in the baseline comparison (bounds temp memory)
 
 
 @dataclass
@@ -68,7 +69,7 @@ class LossDetector:
         self.baseline_len   = baseline_len
 
         self._history: dict = {}                       # sensor -> deque of arrays
-        self._owner  = np.zeros(self.shape, dtype=int)  # pixel -> track id (0 = none)
+        self._owner  = np.zeros(self.shape, dtype=np.int32)  # pixel -> track id (0 = none)
         self._tracks: dict = {}
         self._next_id = 1
 
@@ -84,22 +85,40 @@ class LossDetector:
         events = []
 
         if len(hist) >= self.min_baseline:
-            stack = np.stack(hist)
-            with warnings.catch_warnings():
-                # "All-NaN slice": pixels clouded in every baseline pass
-                warnings.simplefilter("ignore", RuntimeWarning)
-                baseline = np.nanmedian(stack, axis=0)
-                spread = np.nanmedian(np.abs(stack - baseline), axis=0) * MAD_TO_SIGMA
-            spread = np.maximum(np.nan_to_num(spread, nan=self.spread_floor), self.spread_floor)
-            valid = ~np.isnan(veg) & ~np.isnan(baseline)
-            drop = np.where(valid, baseline - veg, 0.0)
-            low = valid & (drop > self.drop_threshold) & (drop > self.z_threshold * spread)
-
+            low, drop, valid = self._compare(hist, veg)
             events = self._recheck_tracks(low, drop, valid)
             events += self._open_tracks(low & self.monitored & (self._owner == 0), drop)
 
-        hist.append(veg.astype(np.float32))
+        # float16 halves the history's memory (~0.001 resolution at NDVI ≈ 1,
+        # far below the 0.2 detection threshold); NaN (cloud) is preserved.
+        hist.append(veg.astype(np.float16))
         return events
+
+    def _compare(self, hist, veg):
+        """
+        Baseline/variability comparison, computed in strips of rows so the
+        temporary stacks stay a few MB instead of several full-grid copies.
+        """
+        h = self.shape[0]
+        low = np.zeros(self.shape, dtype=bool)
+        valid = np.zeros(self.shape, dtype=bool)
+        drop = np.zeros(self.shape, dtype=np.float32)
+        with warnings.catch_warnings():
+            # "All-NaN slice": pixels clouded in every baseline pass
+            warnings.simplefilter("ignore", RuntimeWarning)
+            for r0 in range(0, h, STRIP_ROWS):
+                rows = slice(r0, min(r0 + STRIP_ROWS, h))
+                stack = np.stack([a[rows] for a in hist]).astype(np.float32)
+                baseline = np.nanmedian(stack, axis=0)
+                spread = np.nanmedian(np.abs(stack - baseline), axis=0) * MAD_TO_SIGMA
+                spread = np.maximum(np.nan_to_num(spread, nan=self.spread_floor), self.spread_floor)
+                v = veg[rows]
+                ok = ~np.isnan(v) & ~np.isnan(baseline)
+                d = np.where(ok, baseline - v, 0.0)
+                valid[rows] = ok
+                drop[rows] = d
+                low[rows] = ok & (d > self.drop_threshold) & (d > self.z_threshold * spread)
+        return low, drop, valid
 
     # ── Track bookkeeping ────────────────────────────────────────────────────
 
