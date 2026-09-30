@@ -80,6 +80,17 @@ class GMWDataLoader:
         np.save(year_cache, result)
         return result
 
+    def base_is_real(self, year: int, grid_shape: tuple = (256, 256)) -> bool:
+        """
+        True if the cached base raster for `year` came from real GMW data.
+        A real clip is saved at native resolution; the synthetic fallback is
+        generated (and saved) directly at the analysis grid size.
+        """
+        base_cache = self.cache_dir / f"gmw_{GMW_YEAR_MAP.get(year, 2020)}_base.npy"
+        if not base_cache.exists():
+            return False
+        return np.load(base_cache, mmap_mode="r").shape != tuple(grid_shape)
+
     def _try_vsicurl(self, gmw_year: int) -> "np.ndarray | None":
         """Stream-read just the study-area window from the Zenodo GeoTIFF."""
         try:

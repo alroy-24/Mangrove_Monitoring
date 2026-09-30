@@ -12,10 +12,13 @@ from pathlib import Path
 from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from .monitor import LiveMonitor
+import config
+import regions
+from .evidence import EvidenceError, EvidenceService, assess
+from .monitor import EARTH_ENGINE, LiveMonitor
 from .persistence import StateFile
 from .store import ALERT_STATUSES, AlertStore
 from .telegram import TelegramBot
@@ -25,6 +28,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 PROJECT_DIR = BACKEND_DIR.parent / "mangrove_loss_prediction"
 DB_PATH     = BACKEND_DIR / "data" / "live_alerts.db"
 STATE_PATH  = BACKEND_DIR / "data" / "live_state" / "earth_engine.pkl"
+EVIDENCE_DIR = BACKEND_DIR / "data" / "evidence"
 
 # Streams are closed after this long; EventSource reconnects and the client
 # resyncs. Bounds how long a shutdown can wait on open connections
@@ -38,19 +42,44 @@ _monitor: Optional[LiveMonitor] = None
 
 
 _zones: Optional[ZoneService] = None
+_evidence: Optional[EvidenceService] = None
 _telegram_task: Optional[asyncio.Task] = None
 
 
+def _live_tile() -> Optional[str]:
+    """Slug of the regions.py tile the real-data tracker watches (for the risk forecast)."""
+    for t in regions.TILES:
+        if t["name"] == config.LIVE_REGION["name"]:
+            return t["slug"]
+    return None
+
+
+def annotate(alert: dict) -> dict:
+    """Real alerts: the risk the model gave these pixels, and their coastal-regulation status."""
+    if alert["source"] != EARTH_ENGINE:
+        return alert
+    try:
+        from historical_routes import risk_in_box
+        risk = risk_in_box(alert["lat_min"], alert["lat_max"], alert["lng_min"], alert["lng_max"])
+    except Exception:            # real-model outputs missing: alerts still work without them
+        risk = None
+    # The tracker only watches GMW 2020 mangrove pixels, so every real alert lies in mapped
+    # mangrove: CRZ-IA under the CRZ Notification 2019.
+    return {**alert, "model_risk": risk, "in_mapped_mangrove": True}
+
+
 def get_monitor() -> LiveMonitor:
-    global _monitor, _zones
+    global _monitor, _zones, _evidence
     if _monitor is None:
         _monitor = LiveMonitor(
             AlertStore(DB_PATH), PROJECT_DIR, StateFile(STATE_PATH),
             ee_project=os.getenv("EE_PROJECT") or None,
             default_mode=os.getenv("LIVE_SOURCE", "simulation"),
         )
+        _monitor.annotate = annotate
         _zones = ZoneService(_monitor.store, TelegramBot(os.getenv("TELEGRAM_BOT_TOKEN")), _monitor._publish)
         _monitor.on_confirmed = _zones.alert_confirmed
+        _evidence = EvidenceService(EVIDENCE_DIR, _monitor.ee_project, lambda: _monitor.s1_orbit)
     return _monitor
 
 
@@ -87,6 +116,7 @@ class ReviewRequest(BaseModel):
 
 class ZoneRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=80)
+    language: Literal["en", "mr", "hi"] = "en"      # Telegram message language
     lat_min: float = Field(..., ge=-90, le=90)
     lat_max: float = Field(..., ge=-90, le=90)
     lng_min: float = Field(..., ge=-180, le=180)
@@ -109,7 +139,19 @@ def list_zones():
 async def create_zone(req: ZoneRequest):  # async: publishes to loop-owned queues
     if req.lat_min >= req.lat_max or req.lng_min >= req.lng_max:
         raise HTTPException(status_code=400, detail="Zone bounds are empty")
-    return get_zones().create(req.name.strip(), req.lat_min, req.lat_max, req.lng_min, req.lng_max)
+    return get_zones().create(req.name.strip(), req.lat_min, req.lat_max, req.lng_min, req.lng_max, req.language)
+
+
+class ZoneLanguage(BaseModel):
+    language: Literal["en", "mr", "hi"]
+
+
+@router.post("/zones/{zone_id}/language")
+async def zone_language(zone_id: int, req: ZoneLanguage):  # async: publishes to loop-owned queues
+    try:
+        return get_zones().set_language(zone_id, req.language)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Zone not found")
 
 
 @router.delete("/zones/{zone_id}")
@@ -166,7 +208,76 @@ def live_alerts(status: Optional[str] = Query(default=None), limit: int = Query(
     if status and status not in ALERT_STATUSES:
         raise HTTPException(status_code=400, detail=f"status must be one of {ALERT_STATUSES}")
     mon = get_monitor()
-    return {"alerts": mon.store.list_alerts(mon.mode, status, limit)}
+    return {"alerts": [annotate(a) for a in mon.store.list_alerts(mon.mode, status, limit)]}
+
+
+@router.get("/alerts/{alert_id}")
+def live_alert(alert_id: int):
+    alert = get_monitor().store.get_alert(alert_id)
+    if alert is None:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return annotate(alert)
+
+
+@router.get("/alerts/{alert_id}/evidence")
+async def live_evidence(alert_id: int):
+    """Before/after satellite chips + signal time series (built on first request, then cached)."""
+    alert = get_monitor().store.get_alert(alert_id)
+    if alert is None:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    try:
+        meta = await asyncio.to_thread(_evidence.get, alert)
+    except EvidenceError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Earth Engine request failed: {type(exc).__name__}")
+    chips = {name: {**c, "url": f"/api/live/alerts/{alert_id}/evidence/{name}.png" if c["file"] else None}
+             for name, c in meta["chips"].items()}
+    return {**meta, "chips": chips, "hints": assess(meta)}
+
+
+@router.get("/alerts/{alert_id}/evidence/{name}.png")
+def live_evidence_chip(alert_id: int, name: str):
+    if name not in ("optical_before", "optical_after", "radar_before", "radar_after"):
+        raise HTTPException(status_code=404, detail="Unknown image")
+    get_monitor()
+    path = _evidence.path(alert_id, f"{name}.png")
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Image not available")
+    return FileResponse(str(path), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.get("/risk-check")
+def live_risk_check():
+    """
+    Do real-data alerts fall where the loss-risk model expected loss? Compares the forecast
+    risk at alert footprints with the whole watched mangrove area (the model saw no 2026 data).
+    """
+    from historical_routes import tile_risk_distribution
+    slug = _live_tile()
+    background = tile_risk_distribution(slug) if slug else None
+    if background is None:
+        raise HTTPException(status_code=503, detail="No risk forecast for the live-tracking region")
+    alerts = [annotate(a) for a in get_monitor().store.list_alerts(EARTH_ENGINE, limit=10_000)]
+    groups = {"confirmed_or_verified": ("confirmed", "verified"), "pending": ("pending",),
+              "expired": ("expired",), "false_alarm": ("false_alarm",)}
+    base = background["share"]["medium"] + background["share"]["high"]
+    out = {}
+    for name, statuses in groups.items():
+        rs = [a["model_risk"] for a in alerts if a["status"] in statuses and a.get("model_risk")
+              and a["model_risk"].get("mangrove_px")]
+        if not rs:
+            out[name] = {"n": 0}
+            continue
+        elevated = sum(r["zone"] in ("medium", "high") for r in rs) / len(rs)
+        out[name] = {
+            "n": len(rs),
+            "mean_risk": round(sum(r["mean_risk"] for r in rs) / len(rs), 4),
+            "share_medium_or_high": round(elevated, 3),
+            "lift": round(elevated / base, 2) if base else None,
+        }
+    return {"tile": slug, "background": background, "groups": out,
+            "note": "Forecast made from the 2020 map; alerts are from 2026 Sentinel passes."}
 
 
 @router.get("/scenes")

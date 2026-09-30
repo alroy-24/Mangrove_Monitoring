@@ -3,11 +3,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Radar, Play, Pause, RotateCcw, Satellite, CloudRain, CircleCheck, CircleX, Bell } from "lucide-react";
 import LiveMap from "@/components/live-map";
+import AlertDetail from "@/components/alert-detail";
+import RiskCheckCard from "@/components/risk-check-card";
 import { live } from "@/lib/api";
 import type {
   LiveAlert, LiveMode, LiveScene, LiveStatus, TelegramStatus, WatchZone, ZoneBounds,
 } from "@/lib/api";
 import { STATUS_META, fmtArea, fmtDate } from "@/components/live-alert-style";
+import { LANGS, useLang, useT } from "@/lib/i18n";
+import type { Lang } from "@/lib/i18n";
 
 function fmtTime(iso: string | null) {
   if (!iso) return "—";
@@ -23,6 +27,8 @@ const SPEEDS = [
 type Connection = "connecting" | "live" | "reconnecting";
 
 export default function LivePage() {
+  const t = useT();
+  const { lang } = useLang();
   const [status, setStatus]         = useState<LiveStatus | null>(null);
   const [alerts, setAlerts]         = useState<Record<number, LiveAlert>>({});
   const [scenes, setScenes]         = useState<LiveScene[]>([]);
@@ -98,10 +104,10 @@ export default function LivePage() {
 
   async function zoneDrawn(b: ZoneBounds) {
     setDrawMode(false);
-    const name = window.prompt("Name this watch zone", `Zone ${zones.length + 1}`)?.trim();
+    const name = window.prompt(t("live.zone_name"), `Zone ${zones.length + 1}`)?.trim();
     if (!name) return;
     try {
-      await live.createZone(name, b);          // the list updates via the "zones" stream event
+      await live.createZone(name, b, lang);    // the list updates via the "zones" stream event
     } catch {
       setError("Could not create the watch zone.");
     }
@@ -124,9 +130,9 @@ export default function LivePage() {
     control("reset", mode);   // real-data alerts are kept and resume when you switch back
   }
 
-  async function review(id: number, verdict: "verified" | "false_alarm") {
+  async function review(id: number, verdict: "verified" | "false_alarm", note?: string) {
     try {
-      const a = await live.review(id, verdict);
+      const a = await live.review(id, verdict, note);
       setAlerts(prev => ({ ...prev, [a.id]: a }));
     } catch {
       setError("Review failed — the alert may already have been reviewed.");
@@ -134,6 +140,8 @@ export default function LivePage() {
   }
 
   const progress = status ? (status.passes_processed / Math.max(1, status.passes_total)) * 100 : 0;
+  const selected = selectedId != null ? alerts[selectedId] ?? null : null;
+  const reviewKey = status ? status.counts.confirmed + status.counts.verified + status.counts.false_alarm : 0;
   const ev = status?.evaluation;
   const isReal = status?.mode === "earth_engine";
   const shownError = error ?? (status?.last_error ? `Monitor stopped: ${status.last_error}` : null);
@@ -144,22 +152,19 @@ export default function LivePage() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-accent text-sm font-medium mb-1">
-            <Radar className="w-4 h-4" /> Near-Real-Time Tracking
+            <Radar className="w-4 h-4" /> {t("live.kicker")}
           </div>
-          <h1 className="text-2xl font-bold text-foreground">Live Mangrove Loss Alerts</h1>
-          <p className="text-muted text-sm mt-1 max-w-2xl">
-            Each Sentinel-2 (optical) and Sentinel-1 (radar) pass is compared with a rolling baseline.
-            A drop becomes a <b>pending</b> alert, and is <b>confirmed</b> when a later pass sees it again.
-          </p>
+          <h1 className="text-2xl font-bold text-foreground">{t("live.title")}</h1>
+          <p className="text-muted text-sm mt-1 max-w-2xl">{t("live.desc")}</p>
         </div>
         <div className="flex items-center gap-2">
           {isReal ? (
             <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-accent-light text-accent">
-              Earth Engine · real Sentinel-1/2 data
+              {t("live.badge_real")}
             </span>
           ) : (
             <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-warning-light text-warning">
-              Simulation mode · synthetic satellite passes
+              {t("live.badge_sim")}
             </span>
           )}
           <ConnectionBadge conn={conn} />
@@ -173,12 +178,12 @@ export default function LivePage() {
         <div className="flex items-center gap-2">
           {status?.running ? (
             <button className="btn-outline flex items-center gap-1.5" onClick={() => control("pause")}>
-              <Pause className="w-4 h-4" /> Pause
+              <Pause className="w-4 h-4" /> {t("live.pause")}
             </button>
           ) : (
             <button className="btn-primary flex items-center gap-1.5 disabled:opacity-50"
                     disabled={!status || status.finished || status.preparing} onClick={() => control("start")}>
-              <Play className="w-4 h-4" /> {status?.passes_processed ? "Resume" : "Start"}
+              <Play className="w-4 h-4" /> {status?.passes_processed ? t("live.resume") : t("live.start")}
             </button>
           )}
           <button
@@ -189,15 +194,15 @@ export default function LivePage() {
               control("reset");
             }}
           >
-            <RotateCcw className="w-4 h-4" /> Reset
+            <RotateCcw className="w-4 h-4" /> {t("live.reset")}
           </button>
           <select
             className="btn-outline py-2" value={status?.mode ?? "simulation"} disabled={status?.running}
             onChange={e => switchMode(e.target.value as LiveMode)} aria-label="Data source"
           >
-            <option value="simulation">Simulated data</option>
+            <option value="simulation">{t("live.source_sim")}</option>
             <option value="earth_engine" disabled={!status?.available_modes.includes("earth_engine")}>
-              Real data (Earth Engine){status?.available_modes.includes("earth_engine") ? "" : " — set EE_PROJECT"}
+              {t("live.source_real")}{status?.available_modes.includes("earth_engine") ? "" : " — set EE_PROJECT"}
             </option>
           </select>
           {!isReal && (
@@ -213,10 +218,10 @@ export default function LivePage() {
         <div className="flex-1 min-w-[220px]">
           <div className="flex justify-between text-xs text-muted mb-1">
             <span>
-              {isReal ? "Latest pass" : "Simulated date"}:{" "}
+              {isReal ? t("live.latest_pass") : t("live.sim_date")}:{" "}
               <b className="text-foreground">{fmtDate(status?.data_date ?? null)}</b>
             </span>
-            <span>{status?.passes_processed ?? 0} / {status?.passes_total ?? 0} passes</span>
+            <span>{status?.passes_processed ?? 0} / {status?.passes_total ?? 0} {t("live.passes")}</span>
           </div>
           <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
             <div className="h-full bg-accent transition-all duration-500" style={{ width: `${progress}%` }} />
@@ -233,9 +238,9 @@ export default function LivePage() {
         <div className="flex gap-5 text-xs">
           {(["Sentinel-2", "Sentinel-1"] as const).map(s => (
             <div key={s}>
-              <p className="label">{s === "Sentinel-2" ? "Next optical" : "Next radar"}</p>
+              <p className="label">{s === "Sentinel-2" ? t("live.next_optical") : t("live.next_radar")}</p>
               <p className="font-semibold text-foreground mt-0.5">{fmtDate(status?.next_pass[s] ?? null)}</p>
-              <p className="text-muted">{status?.baseline_ready[s] ? "baseline ready" : "building baseline…"}</p>
+              <p className="text-muted">{status?.baseline_ready[s] ? t("live.baseline_ready") : t("live.baseline_building")}</p>
             </div>
           ))}
         </div>
@@ -245,7 +250,7 @@ export default function LivePage() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         {(["pending", "confirmed", "verified", "false_alarm"] as const).map(s => (
           <div key={s} className="card py-4">
-            <p className="label">{STATUS_META[s].label}</p>
+            <p className="label">{t(`status.${s}`)}</p>
             <p className="text-3xl font-bold mt-1" style={{ color: STATUS_META[s].color }}>
               {status?.counts[s] ?? 0}
             </p>
@@ -258,7 +263,7 @@ export default function LivePage() {
         <div className="card p-3 lg:col-span-2">
           {drawMode && (
             <p className="text-xs text-accent font-medium px-2 pb-2">
-              Click one corner of the zone on the map, then the opposite corner.
+              {t("live.zone_hint")}
             </p>
           )}
           <LiveMap
@@ -275,7 +280,7 @@ export default function LivePage() {
             {(["pending", "confirmed", "verified", "false_alarm"] as const).map(s => (
               <span key={s} className="flex items-center gap-1.5">
                 <span className="w-3 h-3 rounded-full inline-block" style={{ background: STATUS_META[s].color }} />
-                {STATUS_META[s].label}
+                {t(`status.${s}`)}
               </span>
             ))}
           </div>
@@ -283,12 +288,12 @@ export default function LivePage() {
 
         <div className="card p-0 flex flex-col max-h-[600px]">
           <div className="px-5 pt-5 pb-3 border-b border-border">
-            <h2 className="font-semibold text-foreground">Alert feed</h2>
-            <p className="text-xs text-muted">Newest first · {status?.counts.expired ?? 0} expired alerts hidden</p>
+            <h2 className="font-semibold text-foreground">{t("live.feed")}</h2>
+            <p className="text-xs text-muted">{t("live.feed_sub", { n: status?.counts.expired ?? 0 })}</p>
           </div>
           <div className="overflow-y-auto divide-y divide-border">
             {feed.length === 0 && (
-              <p className="text-sm text-muted p-5">No alerts yet. Press Start to begin processing satellite passes.</p>
+              <p className="text-sm text-muted p-5">{t("live.no_alerts")}</p>
             )}
             {feed.map(a => (
               <div
@@ -297,9 +302,9 @@ export default function LivePage() {
                 className={`px-5 py-3 cursor-pointer hover:bg-gray-50 ${a.id === selectedId ? "bg-gray-50" : ""}`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-medium text-foreground">Alert #{a.id}</span>
+                  <span className="text-sm font-medium text-foreground">{t("alert.alert")} #{a.id}</span>
                   <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${STATUS_META[a.status].badge}`}>
-                    {STATUS_META[a.status].label}
+                    {t(`status.${a.status}`)}
                   </span>
                 </div>
                 <p className="text-xs text-muted mt-1">
@@ -311,11 +316,11 @@ export default function LivePage() {
                   <div className="flex gap-3 mt-2">
                     <button className="text-xs font-medium text-accent flex items-center gap-1 hover:underline"
                             onClick={e => { e.stopPropagation(); review(a.id, "verified"); }}>
-                      <CircleCheck className="w-3.5 h-3.5" /> Verify loss
+                      <CircleCheck className="w-3.5 h-3.5" /> {t("live.verify")}
                     </button>
                     <button className="text-xs font-medium text-muted flex items-center gap-1 hover:underline"
                             onClick={e => { e.stopPropagation(); review(a.id, "false_alarm"); }}>
-                      <CircleX className="w-3.5 h-3.5" /> False alarm
+                      <CircleX className="w-3.5 h-3.5" /> {t("live.false_alarm")}
                     </button>
                   </div>
                 )}
@@ -325,15 +330,19 @@ export default function LivePage() {
         </div>
       </div>
 
+      {selected && (
+        <AlertDetail key={selected.id} alert={selected} onReview={review} onClose={() => setSelectedId(null)} />
+      )}
+
       {/* Watch zones */}
       <div className="card">
         <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
           <div>
             <h2 className="font-semibold text-foreground flex items-center gap-2">
-              <Bell className="w-4 h-4 text-accent" /> Watch zones
+              <Bell className="w-4 h-4 text-accent" /> {t("live.zones")}
             </h2>
             <p className="text-xs text-muted mt-0.5">
-              Get a Telegram message when a loss is confirmed inside a zone.{" "}
+              {t("live.zones_desc")}{" "}
               {telegram?.configured
                 ? telegram.bot_username ? <>Bot: <b>@{telegram.bot_username}</b></> : telegram.error
                   ? <span className="text-danger">Telegram error: {telegram.error}</span> : "Connecting to Telegram…"
@@ -341,12 +350,12 @@ export default function LivePage() {
             </p>
           </div>
           <button className={drawMode ? "btn-outline" : "btn-primary"} onClick={() => setDrawMode(d => !d)}>
-            {drawMode ? "Cancel drawing" : "Draw zone on map"}
+            {drawMode ? t("live.zone_cancel") : t("live.zone_draw")}
           </button>
         </div>
 
         {zones.length === 0 ? (
-          <p className="text-sm text-muted">No watch zones yet.</p>
+          <p className="text-sm text-muted">{t("live.zone_none")}</p>
         ) : (
           <div className="divide-y divide-border">
             {zones.map(z => (
@@ -358,26 +367,31 @@ export default function LivePage() {
                     {" · "}{z.notified_count} message{z.notified_count === 1 ? "" : "s"} sent
                   </p>
                   {z.linked
-                    ? <p className="text-xs text-accent">Telegram: {z.telegram_chat_title}</p>
-                    : <p className="text-xs text-warning">Not linked to Telegram yet</p>}
+                    ? <p className="text-xs text-accent">{t("live.zone_linked")}: {z.telegram_chat_title}</p>
+                    : <p className="text-xs text-warning">{t("live.zone_unlinked")}</p>}
                   {z.last_error && <p className="text-xs text-danger">Last send failed: {z.last_error}</p>}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {z.links.personal && (
                     <a className="btn-outline py-1.5 text-xs" href={z.links.personal} target="_blank" rel="noreferrer">
-                      {z.linked ? "Re-link my Telegram" : "Link my Telegram"}
+                      {z.linked ? t("live.zone_relink") : t("live.zone_link_me")}
                     </a>
                   )}
                   {z.links.group && (
                     <a className="btn-outline py-1.5 text-xs" href={z.links.group} target="_blank" rel="noreferrer">
-                      Link a group
+                      {t("live.zone_link_group")}
                     </a>
                   )}
                   {z.linked && (
-                    <button className="btn-outline py-1.5 text-xs" onClick={() => zoneAction("test", z)}>Send test</button>
+                    <button className="btn-outline py-1.5 text-xs" onClick={() => zoneAction("test", z)}>{t("live.zone_test")}</button>
                   )}
+                  <select className="btn-outline py-1.5 text-xs" value={z.language ?? "en"}
+                          aria-label={t("live.zone_messages")} title={t("live.zone_messages")}
+                          onChange={e => live.zoneLanguage(z.id, e.target.value as Lang).catch(() => setError("Could not change the language."))}>
+                    {LANGS.map(l => <option key={l.key} value={l.key}>{t("live.zone_messages")}: {l.label}</option>)}
+                  </select>
                   <button className="btn-outline py-1.5 text-xs text-danger" onClick={() => zoneAction("delete", z)}>
-                    Delete
+                    {t("live.zone_delete")}
                   </button>
                 </div>
               </div>
@@ -389,7 +403,7 @@ export default function LivePage() {
       {/* Pass log + evaluation */}
       <div className="grid lg:grid-cols-3 gap-6">
         <div className="card lg:col-span-2 overflow-x-auto">
-          <h2 className="font-semibold text-foreground mb-3">Satellite passes</h2>
+          <h2 className="font-semibold text-foreground mb-3">{t("live.pass_log")}</h2>
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left label border-b border-border">
@@ -445,7 +459,7 @@ export default function LivePage() {
           </div>
         ) : (
           <div className="card">
-            <h2 className="font-semibold text-foreground">Monitored region</h2>
+            <h2 className="font-semibold text-foreground">{t("live.region")}</h2>
             <p className="text-xs text-muted mb-4">Real passes have no ground truth: verify alerts in the field to measure accuracy.</p>
             <dl className="space-y-3 text-sm">
               <Stat label="Region" value={status?.region.name ?? "—"} />
@@ -460,6 +474,8 @@ export default function LivePage() {
           </div>
         )}
       </div>
+
+      {isReal && <RiskCheckCard refreshKey={reviewKey} />}
     </div>
   );
 }
@@ -474,9 +490,10 @@ function Stat({ label, value }: { label: string; value: string | number }) {
 }
 
 function ConnectionBadge({ conn }: { conn: Connection }) {
+  const t = useT();
   const style = conn === "live"
-    ? { dot: "bg-accent animate-pulse", text: "text-accent", label: "Live" }
-    : { dot: "bg-warning", text: "text-warning", label: conn === "connecting" ? "Connecting…" : "Reconnecting…" };
+    ? { dot: "bg-accent animate-pulse", text: "text-accent", label: t("live.connected") }
+    : { dot: "bg-warning", text: "text-warning", label: conn === "connecting" ? t("live.connecting") : t("live.reconnecting") };
   return (
     <span className={`flex items-center gap-1.5 text-xs font-semibold ${style.text}`}>
       <span className={`w-2 h-2 rounded-full inline-block ${style.dot}`} /> {style.label}

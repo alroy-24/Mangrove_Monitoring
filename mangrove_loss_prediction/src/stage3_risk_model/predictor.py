@@ -2,20 +2,26 @@
 STAGE 3: Risk Prediction Model
 Train ML model to predict future mangrove loss.
 
-Improvements over baseline:
+Labels are *observed* loss: a pixel that is mangrove in survey year t is
+positive if it is no longer mangrove in the next survey year. Its features
+use only data up to t, so the model never sees the answer in its inputs.
+
+Evaluation is a temporal hold-out: train on the earlier periods, test on the
+most recent one (e.g. train 2020->2021 and 2021->2023, test 2023->2025),
+plus spatial block CV inside the training periods. The final model is then
+refit on every period and applied to the latest year to forecast the next.
+
   - XGBoost (default) with scale_pos_weight; falls back to Random Forest
-  - SMOTE class balancing (imbalanced-learn)
-  - Spatial block cross-validation (honest AUC, avoids autocorrelation leakage)
-  - 9-feature ecological labels (NDVI + urban + aquaculture + fragmentation + prior loss)
+  - SMOTE class balancing (imbalanced-learn), applied to training data only
 """
 
 import numpy as np
-import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import classification_report, roc_auc_score
+from sklearn.metrics import (
+    accuracy_score, average_precision_score, precision_recall_fscore_support, roc_auc_score,
+)
 import pickle
 from pathlib import Path
 import config
@@ -25,9 +31,9 @@ import config
 
 class SpatialBlockCV:
     """
-    Partitions the raster into n_blocks×n_blocks tiles; each fold holds out one
-    column-strip of tiles as the test set.  Prevents spatial autocorrelation
-    leakage that inflates standard random k-fold scores.
+    Partitions the raster into n_blocks×n_blocks tiles and holds out a random
+    group of tiles per fold.  Prevents spatial autocorrelation leakage that
+    inflates standard random k-fold scores.
     """
 
     def __init__(self, shape: tuple, n_blocks: int = 4, random_state: int = 42):
@@ -35,21 +41,18 @@ class SpatialBlockCV:
         self.n_blocks  = n_blocks
         self.rng       = np.random.RandomState(random_state)
 
-    def split(self, n_total: int):
-        """Yield (train_indices, test_indices) for each fold."""
-        row_idx = np.arange(n_total) // self.w
-        col_idx = np.arange(n_total)  % self.w
-
-        br = (row_idx / self.h * self.n_blocks).clip(0, self.n_blocks - 1).astype(int)
-        bc = (col_idx / self.w * self.n_blocks).clip(0, self.n_blocks - 1).astype(int)
+    def split(self, rows: np.ndarray, cols: np.ndarray):
+        """Yield (train_indices, test_indices) for samples at the given pixels."""
+        br = (rows / self.h * self.n_blocks).clip(0, self.n_blocks - 1).astype(int)
+        bc = (cols / self.w * self.n_blocks).clip(0, self.n_blocks - 1).astype(int)
         block_id    = br * self.n_blocks + bc
         n_blocks_sq = self.n_blocks ** 2
         order       = self.rng.permutation(n_blocks_sq)
         fold_size   = max(1, n_blocks_sq // self.n_blocks)
 
         for fold in range(self.n_blocks):
-            test_b = set(order[fold * fold_size : (fold + 1) * fold_size].tolist())
-            mask   = np.isin(block_id, list(test_b))
+            test_b = order[fold * fold_size : (fold + 1) * fold_size]
+            mask   = np.isin(block_id, test_b)
             yield np.where(~mask)[0], np.where(mask)[0]
 
 
@@ -63,6 +66,7 @@ class RiskPredictor:
         self.scaler        = StandardScaler()
         self.is_trained    = False
         self.feature_names = None
+        self.evaluation    = None
         self._init_model()
 
     # ── Model initialisation ──────────────────────────────────────────────
@@ -102,110 +106,110 @@ class RiskPredictor:
                 random_state = config.RANDOM_STATE,
             )
 
-    # ── Label generation ──────────────────────────────────────────────────
+    # ── Labels: observed loss after year t ────────────────────────────────
 
     @staticmethod
-    def prepare_training_labels(classification_maps, years, features_df=None):
+    def build_period_samples(engineer, detector, year, next_year):
         """
-        Create ecologically grounded binary labels for future mangrove loss.
-
-        Priority:
-          1. features_df available → ecological stress conditions.
-          2. Fallback → observed loss between last two years, spatially dilated.
+        Samples for one period: every pixel that is mangrove in `year`, with
+        features as known in `year` and label 1 if it is gone by `next_year`.
         """
-        from scipy.ndimage import binary_dilation
+        maps  = detector.classification_maps
+        m_now = maps[year] == 1
+        lost  = m_now & (maps[next_year] == 0)
 
-        years_list = sorted(years)
-        if len(years_list) < 2:
-            print("Need at least 2 years for training labels")
-            return None
-
-        h, w = list(classification_maps.values())[0].shape
-
-        # ── Method 1: feature-derived ──────────────────────────────────────
-        if features_df is not None:
-            is_mg    = features_df["current_mangrove"].values.astype(bool)
-            ndvi_tr  = features_df["ndvi_trend"].values
-            dist_urb = features_df["distance_to_urban"].values
-            loss_cnt = features_df["previous_loss_count"].values
-
-            conditions = [
-                ndvi_tr  < -0.02,
-                dist_urb < 20,
-                loss_cnt > 0,
-            ]
-            if "aquaculture_proximity" in features_df.columns:
-                conditions.append(features_df["aquaculture_proximity"].values < 15)
-            if "mangrove_fragmentation" in features_df.columns:
-                conditions.append(features_df["mangrove_fragmentation"].values > 0.5)
-
-            at_risk = is_mg & np.stack(conditions, axis=1).any(axis=1)
-            labels  = at_risk.reshape(h, w).astype(int)
-            print(f"  Feature-derived labels: {labels.sum()} at-risk pixels "
-                  f"({labels.mean() * 100:.1f}%)")
-            return labels
-
-        # ── Method 2: observed spatial loss ───────────────────────────────
-        y1, y2       = years_list[-2], years_list[-1]
-        m1, m2       = classification_maps[y1], classification_maps[y2]
-        recent_loss  = ((m1 == 1) & (m2 == 0)).astype(int)
-        loss_dilated = binary_dilation(recent_loss, iterations=3).astype(int)
-        labels       = (loss_dilated & (m2 == 1).astype(int))
-        print(f"  Observed-loss labels: {labels.sum()} at-risk pixels "
-              f"({labels.mean() * 100:.1f}%)")
-        return labels
+        feats, _ = engineer.extract_features(
+            detector.ndvi_maps, detector.ndwi_maps, reference_year=year, verbose=False,
+        )
+        idx = np.flatnonzero(m_now.ravel())
+        rows, cols = np.divmod(idx, m_now.shape[1])
+        return {
+            "period": f"{year}-{next_year}",
+            "X":      feats.values[idx],
+            "y":      lost.ravel()[idx].astype(int),
+            "rows":   rows,
+            "cols":   cols,
+        }
 
     # ── Training utilities ────────────────────────────────────────────────
 
     @staticmethod
-    def _apply_smote(X, y):
+    def _apply_smote(X, y, verbose=True):
         """Balance classes with SMOTE if imbalanced-learn is available."""
         if not config.USE_SMOTE:
             return X, y
         pos = int(y.sum())
         if pos < 6:
-            print("  SMOTE skipped: fewer than 6 positive samples")
+            if verbose:
+                print("  SMOTE skipped: fewer than 6 positive samples")
             return X, y
         try:
             from imblearn.over_sampling import SMOTE
             k  = min(5, pos - 1)
             sm = SMOTE(random_state=config.RANDOM_STATE, k_neighbors=k)
             X_r, y_r = sm.fit_resample(X, y)
-            print(f"  SMOTE: {int(y_r.sum())} pos / {len(y_r)} total "
-                  f"(was {pos} / {len(y)})")
+            if verbose:
+                print(f"  SMOTE: {int(y_r.sum())} pos / {len(y_r)} total "
+                      f"(was {pos} / {len(y)})")
             return X_r, y_r
         except ImportError:
-            print("  imbalanced-learn not installed — pip install imbalanced-learn")
+            if verbose:
+                print("  imbalanced-learn not installed — pip install imbalanced-learn")
             return X, y
 
-    def _spatial_cv(self, X, y, shape):
-        """
-        Compute spatial block CV AUC using a lightweight RF per fold (fast).
-        Returns list of per-fold AUC scores.
-        """
-        from sklearn.preprocessing import StandardScaler as _SS
+    def fit(self, X, y, verbose=True):
+        """Fit scaler + model on (X, y); SMOTE only ever sees this data."""
+        self._init_model()
+        self.scaler = StandardScaler()
+        X_sc = self.scaler.fit_transform(X)
+        X_sc, y_bal = self._apply_smote(X_sc, y, verbose=verbose)
 
+        # XGBoost scale_pos_weight (applied after SMOTE so ratio is current)
+        if self.model_type == "xgb":
+            neg, pos = int((y_bal == 0).sum()), int((y_bal == 1).sum())
+            if pos > 0:
+                self.model.set_params(scale_pos_weight=min(neg / pos, 20))
+
+        self.model.fit(X_sc, y_bal)
+        self.is_trained = True
+
+    @staticmethod
+    def score(y_true, proba, threshold=0.5):
+        """Metrics that stay meaningful when positives are rare."""
+        y_pred = (proba >= threshold).astype(int)
+        prec, rec, f1, _ = precision_recall_fscore_support(
+            y_true, y_pred, average="binary", zero_division=0)
+        both = len(np.unique(y_true)) == 2
+        return {
+            "roc_auc":       round(float(roc_auc_score(y_true, proba)), 3) if both else None,
+            "avg_precision": round(float(average_precision_score(y_true, proba)), 3) if both else None,
+            "base_rate":     round(float(np.mean(y_true)), 4),
+            "precision":     round(float(prec), 3),
+            "recall":        round(float(rec), 3),
+            "f1_score":      round(float(f1), 3),
+            "accuracy":      round(float(accuracy_score(y_true, y_pred)), 3),
+            "n_samples":     int(len(y_true)),
+            "n_positive":    int(np.sum(y_true)),
+        }
+
+    def _spatial_cv(self, X, y, rows, cols, shape):
+        """Spatial block CV AUC on the training periods (lightweight RF per fold)."""
         cv     = SpatialBlockCV(shape=shape, n_blocks=config.SPATIAL_CV_BLOCKS,
                                 random_state=config.RANDOM_STATE)
         scores = []
-        for fold_i, (tr_idx, te_idx) in enumerate(cv.split(len(X))):
+        for fold_i, (tr_idx, te_idx) in enumerate(cv.split(rows, cols)):
             y_tr, y_te = y[tr_idx], y[te_idx]
-            if y_tr.sum() < 2 or y_te.sum() < 1:
+            if y_tr.sum() < 2 or y_te.sum() < 1 or y_te.sum() == len(y_te):
                 continue
-            sc  = _SS()
-            Xtr = sc.fit_transform(X[tr_idx])
-            Xte = sc.transform(X[te_idx])
-            _m  = RandomForestClassifier(
+            sc = StandardScaler()
+            _m = RandomForestClassifier(
                 n_estimators=50, max_depth=8,
                 class_weight="balanced", random_state=42, n_jobs=-1,
             )
-            _m.fit(Xtr, y_tr)
-            try:
-                auc = roc_auc_score(y_te, _m.predict_proba(Xte)[:, 1])
-                scores.append(auc)
-                print(f"  Fold {fold_i + 1}: AUC = {auc:.3f}")
-            except Exception:
-                pass
+            _m.fit(sc.fit_transform(X[tr_idx]), y_tr)
+            auc = roc_auc_score(y_te, _m.predict_proba(sc.transform(X[te_idx]))[:, 1])
+            scores.append(float(auc))
+            print(f"  Fold {fold_i + 1}: AUC = {auc:.3f}")
 
         if scores:
             print(f"  Spatial CV mean AUC = {np.mean(scores):.3f} "
@@ -214,98 +218,106 @@ class RiskPredictor:
 
     # ── Main training ─────────────────────────────────────────────────────
 
-    def train(self, features_df, labels_map, test_size=0.2):
-        """Train the risk prediction model."""
-        if features_df is None or len(features_df) == 0:
-            print("No features provided for training")
-            return False
+    def train_temporal(self, periods, shape, feature_names):
+        """
+        Temporal hold-out: fit on all periods but the last, report metrics on
+        the last, then refit on every period for the forecast model.
+        Returns an evaluation dict (also kept on self.evaluation).
+        """
+        self.feature_names = list(feature_names)
+        train_p, test_p = periods[:-1], periods[-1]
+        X_tr = np.vstack([p["X"] for p in train_p])
+        y_tr = np.concatenate([p["y"] for p in train_p])
+        rows = np.concatenate([p["rows"] for p in train_p])
+        cols = np.concatenate([p["cols"] for p in train_p])
 
-        h, w = labels_map.shape
-        y    = labels_map.reshape(h * w)
-        X    = features_df.values
-        self.feature_names = list(features_df.columns)
-
-        # ── Spatial block CV (honest metrics, doesn't affect final model) ──
-        print(f"\nSpatial block CV "
+        print(f"\nSpatial block CV on training periods "
               f"({config.SPATIAL_CV_BLOCKS}×{config.SPATIAL_CV_BLOCKS} blocks)...")
-        self._spatial_cv(X, y, shape=(h, w))
+        cv_scores = self._spatial_cv(X_tr, y_tr, rows, cols, shape)
 
-        # ── Train / test split ─────────────────────────────────────────────
-        stratify = y if int(y.sum()) >= 2 else None
-        X_train, X_test, y_train, y_test = train_test_split(
-            X, y, test_size=test_size,
-            random_state=config.RANDOM_STATE, stratify=stratify,
-        )
-        X_train_sc = self.scaler.fit_transform(X_train)
-        X_test_sc  = self.scaler.transform(X_test)
+        print(f"\nTemporal hold-out: train {', '.join(p['period'] for p in train_p)} "
+              f"({len(y_tr)} px, {int(y_tr.sum())} lost) → test {test_p['period']} "
+              f"({len(test_p['y'])} px, {int(test_p['y'].sum())} lost)")
+        self.fit(X_tr, y_tr)
+        test_metrics = self.score(test_p["y"], self._proba(test_p["X"]))
+        for k, v in test_metrics.items():
+            print(f"  {k:14s} {v}")
 
-        # ── SMOTE ─────────────────────────────────────────────────────────
-        X_train_sc, y_train = self._apply_smote(X_train_sc, y_train)
+        # Final model: every labelled period
+        X_all = np.vstack([p["X"] for p in periods])
+        y_all = np.concatenate([p["y"] for p in periods])
+        print(f"\nRefitting {self.model_type.upper()} on all periods "
+              f"({len(y_all)} px, {int(y_all.sum())} lost)...")
+        self.fit(X_all, y_all, verbose=False)
 
-        # ── XGBoost scale_pos_weight (applied after SMOTE so ratio is current) ─
-        if self.model_type == "xgb":
-            neg, pos = int((y_train == 0).sum()), int((y_train == 1).sum())
-            if pos > 0:
-                self.model.set_params(scale_pos_weight=min(neg / pos, 20))
-
-        # ── Train ─────────────────────────────────────────────────────────
-        print(f"\nTraining {self.model_type.upper()} on {len(X_train)} samples "
-              f"({int(y_train.sum())} positive)...")
-        self.model.fit(X_train_sc, y_train)
-        self.is_trained = True
-
-        # ── Evaluate on held-out test set ──────────────────────────────────
-        y_pred = self.model.predict(X_test_sc)
-        print(f"\nHeld-out test performance:")
-        print(classification_report(y_test, y_pred, zero_division=0))
-
-        if hasattr(self.model, "predict_proba"):
-            try:
-                auc = roc_auc_score(y_test, self.model.predict_proba(X_test_sc)[:, 1])
-                print(f"Hold-out ROC-AUC: {auc:.3f}")
-            except Exception:
-                pass
-
-        # ── Feature importance ────────────────────────────────────────────
         importances = None
         if hasattr(self.model, "feature_importances_"):
             importances = self.model.feature_importances_
         elif hasattr(self.model, "coef_"):
             importances = np.abs(self.model.coef_[0])
-
+        imp = []
         if importances is not None:
-            imp_df = pd.DataFrame({
-                "feature":    self.feature_names,
-                "importance": importances,
-            }).sort_values("importance", ascending=False)
-            print(f"\nTop risk factors:\n{imp_df.to_string(index=False)}")
+            total = float(np.sum(importances)) or 1.0
+            imp = sorted(
+                ({"feature": n, "importance": round(float(v) / total, 4)}
+                 for n, v in zip(self.feature_names, importances)),
+                key=lambda d: -d["importance"],
+            )
+            print("\nTop risk factors:")
+            for d in imp:
+                print(f"  {d['feature']:24s} {d['importance']:.3f}")
 
-        return True
+        self.evaluation = {
+            "design":            "temporal hold-out",
+            "train_periods":     [p["period"] for p in train_p],
+            "test_period":       test_p["period"],
+            "n_train":           int(len(y_tr)),
+            "n_train_positive":  int(y_tr.sum()),
+            "test_metrics":      test_metrics,
+            "spatial_cv_auc": {
+                "folds": [round(a, 3) for a in cv_scores],
+                "mean":  round(float(np.mean(cv_scores)), 3) if cv_scores else None,
+                "std":   round(float(np.std(cv_scores)), 3) if cv_scores else None,
+            },
+            "final_fit_periods":   [p["period"] for p in periods],
+            "feature_importances": imp,
+        }
+        return self.evaluation
 
     # ── Prediction ────────────────────────────────────────────────────────
 
+    def _proba(self, X):
+        X_scaled = self.scaler.transform(X)
+        if hasattr(self.model, "predict_proba"):
+            return self.model.predict_proba(X_scaled)[:, 1]
+        return self.model.predict(X_scaled).astype(float)
+
     def predict_risk(self, features_df, shape=None):
-        """Predict loss risk probability for each pixel."""
+        """
+        Predict loss risk probability for each pixel. Pixels that are not
+        mangrove have nothing to lose and get 0.
+        """
         if not self.is_trained:
             print("Model not trained yet")
             return None, None
 
-        X_scaled = self.scaler.transform(features_df.values)
-
-        if hasattr(self.model, "predict_proba"):
-            risk_proba = self.model.predict_proba(X_scaled)[:, 1]
-        else:
-            risk_proba = self.model.predict(X_scaled).astype(float)
+        risk_proba = self._proba(features_df.values)
+        risk_proba[features_df["current_mangrove"].values < 0.5] = 0.0
 
         risk_map = risk_proba.reshape(shape) if shape else None
         return risk_proba, risk_map
 
-    def classify_risk_zones(self, risk_map):
-        """Classify pixels into low / medium / high risk zones."""
+    def classify_risk_zones(self, risk_map, mangrove_map=None):
+        """
+        Classify pixels into low / medium / high risk zones (0/1/2).
+        With `mangrove_map`, non-mangrove pixels are -1 and left out of the counts.
+        """
         zones = np.zeros_like(risk_map, dtype=int)
         low_t, med_t = config.RISK_THRESHOLDS["low"], config.RISK_THRESHOLDS["medium"]
         zones[(risk_map > low_t) & (risk_map <= med_t)] = 1
         zones[risk_map > med_t]                          = 2
+        if mangrove_map is not None:
+            zones[mangrove_map == 0] = -1
 
         zone_counts = {
             "low":    int(np.sum(zones == 0)),
@@ -326,6 +338,7 @@ class RiskPredictor:
                 "scaler":        self.scaler,
                 "feature_names": self.feature_names,
                 "model_type":    self.model_type,
+                "evaluation":    self.evaluation,
             }, f)
         print(f"✓ Model saved: {model_path}")
 
@@ -337,6 +350,7 @@ class RiskPredictor:
         p.model         = d["model"]
         p.scaler        = d["scaler"]
         p.feature_names = d["feature_names"]
+        p.evaluation    = d.get("evaluation")
         p.is_trained    = True
         print(f"✓ Model loaded: {model_path}")
         return p
@@ -348,31 +362,26 @@ def run_stage3(engineer, detector):
     print("STAGE 3: RISK PREDICTION MODEL")
     print("=" * 50)
 
-    years  = sorted(detector.classification_maps.keys())
-    labels = RiskPredictor.prepare_training_labels(
-        detector.classification_maps,
-        years,
-        features_df=engineer.features_df,
-    )
-
+    years     = sorted(detector.classification_maps.keys())
     predictor = RiskPredictor(model_type="xgb")
+    if len(years) < 3:
+        print("Need at least 3 survey years (2 labelled periods) for a temporal hold-out")
+        return predictor
 
-    if engineer.features_df is not None and labels is not None:
-        predictor.train(engineer.features_df, labels)
+    periods = [RiskPredictor.build_period_samples(engineer, detector, y1, y2)
+               for y1, y2 in zip(years, years[1:])]
+    predictor.train_temporal(periods, detector.classification_maps[years[0]].shape,
+                             engineer.features_df.columns)
 
-    if engineer.features_df is not None and predictor.is_trained:
-        ref_map = detector.classification_maps[years[-1]]
-        risk_proba, risk_map = predictor.predict_risk(
-            engineer.features_df, shape=ref_map.shape,
-        )
-        zones, zone_counts = predictor.classify_risk_zones(risk_map)
+    ref_map = detector.classification_maps[years[-1]]
+    _, risk_map = predictor.predict_risk(engineer.features_df, shape=ref_map.shape)
+    _, zone_counts = predictor.classify_risk_zones(risk_map, ref_map)
 
-        print(f"\nRisk Zone Distribution:")
-        for z, c in zone_counts.items():
-            print(f"  {z.capitalize()} Risk: {c} pixels")
+    print(f"\nForecast risk for mangrove pixels in {years[-1]}:")
+    for z, c in zone_counts.items():
+        print(f"  {z.capitalize()} Risk: {c} pixels")
 
-        predictor.save_model()
-
+    predictor.save_model()
     return predictor
 
 

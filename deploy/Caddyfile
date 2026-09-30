@@ -1,0 +1,27 @@
+# HTTPS for Mangrove Monitor: site and API on one origin, certificates from Let's Encrypt.
+# Set DOMAIN (a DNS name pointing at this machine) when starting docker compose --profile https.
+{$DOMAIN} {
+	encode gzip
+
+	# The app has no login. On a public URL, protect the write actions of live tracking
+	# (start/pause/reset, field reviews, watch zones) with a password: uncomment, then set
+	# ADMIN_USER and ADMIN_PASSWORD_HASH (from: docker compose run --rm caddy caddy hash-password).
+	# @writes {
+	# 	method POST DELETE
+	# 	path /api/live/*
+	# }
+	# basic_auth @writes {
+	# 	{$ADMIN_USER} {$ADMIN_PASSWORD_HASH}
+	# }
+
+	handle /api/* {
+		reverse_proxy backend:8000 {
+			# Server-Sent Events (/api/live/stream) must not be buffered
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy frontend:3000
+	}
+}

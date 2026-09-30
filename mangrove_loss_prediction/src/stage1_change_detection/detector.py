@@ -20,7 +20,8 @@ class ChangeDetectionModel:
         self.ndvi_maps = {}
         self.ndwi_maps = {}
         self.classification_maps = {}
-        self._gmw = GMWDataLoader(
+        self.data_source = None
+        self._gmw =GMWDataLoader(
             cache_dir=config.GMW_CACHE_DIR,
             lat_bounds=config.LATITUDE_BOUNDS,
             lng_bounds=config.LONGITUDE_BOUNDS,
@@ -98,6 +99,11 @@ def run_stage1(years=None):
         print(f"\nProcessing {year}...")
         detector.process_year(year)
         detector.save_maps(year)
+
+    real = detector._gmw is not None and detector._gmw.base_is_real(years[0], GRID_SHAPE)
+    detector.data_source = ("GMW v3.0 base with simulated year-on-year change" if real
+                            else "Synthetic maps (GMW download unavailable) with simulated change")
+    print(f"\nData source: {detector.data_source}")
 
     print("\n--- Change Detection ---")
     for i in range(len(years) - 1):

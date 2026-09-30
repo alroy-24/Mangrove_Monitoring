@@ -1,0 +1,21 @@
+# Build context for backend/Dockerfile is the repo root: send only what the image copies.
+**/__pycache__
+**/*.pyc
+.git
+.claude
+frontend
+docs
+*.docx
+*.pptx
+*.PDF
+*.pdf
+*.md
+!backend/**/*.md
+
+# Local runtime data (mounted as a volume in the container instead)
+backend/data
+backend/.env
+secrets
+
+# Earth Engine download caches: only needed to re-run the pipeline, not to serve it
+mangrove_loss_prediction/data

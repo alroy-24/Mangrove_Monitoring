@@ -1,0 +1,187 @@
+{
+  "generated_at": "2026-09-26T14:50:46+00:00",
+  "region": "Vasai\u2013Konkan Coast, Maharashtra",
+  "lat_bounds": [
+    15.5,
+    19.5
+  ],
+  "lng_bounds": [
+    72.7,
+    73.9
+  ],
+  "grid_shape": [
+    256,
+    256
+  ],
+  "pixel_area_ha": 86.54,
+  "data_source": "Synthetic maps (GMW download unavailable) with simulated change",
+  "years": [
+    2020,
+    2021,
+    2023,
+    2025
+  ],
+  "coverage": {
+    "2020": {
+      "mangrove_px": 3652,
+      "total_px": 65536,
+      "coverage_pct": 5.57,
+      "area_ha": 315136.8
+    },
+    "2021": {
+      "mangrove_px": 3602,
+      "total_px": 65536,
+      "coverage_pct": 5.5,
+      "area_ha": 310841.7
+    },
+    "2023": {
+      "mangrove_px": 3493,
+      "total_px": 65536,
+      "coverage_pct": 5.33,
+      "area_ha": 301470.9
+    },
+    "2025": {
+      "mangrove_px": 3386,
+      "total_px": 65536,
+      "coverage_pct": 5.17,
+      "area_ha": 292279.6
+    }
+  },
+  "changes": {
+    "2020-2021": {
+      "loss_px": 50,
+      "gain_px": 0,
+      "net_change_px": -50,
+      "net_change_pct": -1.37,
+      "loss_ha": 4295.0,
+      "gain_ha": 0.0
+    },
+    "2021-2023": {
+      "loss_px": 156,
+      "gain_px": 47,
+      "net_change_px": -109,
+      "net_change_pct": -3.03,
+      "loss_ha": 13407.8,
+      "gain_ha": 4037.0
+    },
+    "2023-2025": {
+      "loss_px": 253,
+      "gain_px": 146,
+      "net_change_px": -107,
+      "net_change_pct": -3.06,
+      "loss_ha": 21741.1,
+      "gain_ha": 12549.8
+    }
+  },
+  "risk": {
+    "forecast_from_year": 2025,
+    "scope": "mangrove pixels only",
+    "total_px": 3386,
+    "thresholds": {
+      "low": 0.33,
+      "medium": 0.67,
+      "high": 1.0
+    },
+    "zones": {
+      "low": {
+        "count": 2550,
+        "pct": 75.31,
+        "area_ha": 220359.0
+      },
+      "medium": {
+        "count": 752,
+        "pct": 22.21,
+        "area_ha": 64706.0
+      },
+      "high": {
+        "count": 84,
+        "pct": 2.48,
+        "area_ha": 7214.6
+      }
+    },
+    "mean_probability": 0.2256
+  },
+  "model": {
+    "algorithm": "XGBoost Classifier",
+    "params": {
+      "n_estimators": 300,
+      "max_depth": 6,
+      "learning_rate": 0.05
+    },
+    "class_balancing": "SMOTE",
+    "labels": "observed loss: mangrove in year t, not mangrove at the next survey",
+    "n_features": 9,
+    "design": "temporal hold-out",
+    "train_periods": [
+      "2020-2021",
+      "2021-2023"
+    ],
+    "test_period": "2023-2025",
+    "n_train": 7254,
+    "n_train_positive": 206,
+    "test_metrics": {
+      "roc_auc": 0.549,
+      "avg_precision": 0.088,
+      "base_rate": 0.0724,
+      "precision": 0.078,
+      "recall": 0.095,
+      "f1_score": 0.086,
+      "accuracy": 0.854,
+      "n_samples": 3493,
+      "n_positive": 253
+    },
+    "spatial_cv_auc": {
+      "folds": [
+        0.594,
+        0.687,
+        0.531,
+        0.508
+      ],
+      "mean": 0.58,
+      "std": 0.069
+    },
+    "final_fit_periods": [
+      "2020-2021",
+      "2021-2023",
+      "2023-2025"
+    ],
+    "feature_importances": [
+      {
+        "feature": "aquaculture_proximity",
+        "importance": 0.2151
+      },
+      {
+        "feature": "ndvi_trend",
+        "importance": 0.1989
+      },
+      {
+        "feature": "distance_to_coast",
+        "importance": 0.1844
+      },
+      {
+        "feature": "mangrove_fragmentation",
+        "importance": 0.1015
+      },
+      {
+        "feature": "elevation_proxy",
+        "importance": 0.1014
+      },
+      {
+        "feature": "distance_to_urban",
+        "importance": 0.0868
+      },
+      {
+        "feature": "water_proximity",
+        "importance": 0.07
+      },
+      {
+        "feature": "previous_loss_count",
+        "importance": 0.042
+      },
+      {
+        "feature": "current_mangrove",
+        "importance": 0.0
+      }
+    ]
+  }
+}

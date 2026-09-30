@@ -1,18 +1,45 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useMemo, useState } from "react";
 import { TrendingDown } from "lucide-react";
-import ChangeChart from "@/components/change-chart";
-import { api } from "@/lib/api";
+import {
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine,
+} from "recharts";
+import BeltSelect from "@/components/belt-select";
+import RealMap from "@/components/real-map";
+import SentinelCard from "@/components/sentinel-card";
+import { real } from "@/lib/api";
+import type { OverlayName } from "@/lib/api";
+import { beltTiles, resolveBelt, unionBounds, useBelt } from "@/lib/belts";
+import { useApi, fmtHa } from "@/lib/use-api";
 
-const PERIODS = [
-  { key: "2020-2021", label: "2020 → 2021", change_map: "change_map_2020_2021", loss: 312, gain: 324, net: 12, net_pct: 0.02 },
-  { key: "2021-2023", label: "2021 → 2023", change_map: "change_map_2021_2023", loss: 285, gain: 353, net: 68, net_pct: 0.10 },
-  { key: "2023-2025", label: "2023 → 2025", change_map: "change_map_2023_2025", loss: 398, gain: 263, net: -135, net_pct: -0.21 },
-];
+const oneYear = (period: string) => Number(period.slice(5)) - Number(period.slice(0, 4)) === 1;
 
 export default function ChangesPage() {
-  const [period, setPeriod] = useState(PERIODS[2]);
+  const { data: index, error } = useApi(real.index);
+  const [belt, setBelt] = useBelt();
+  const beltKey = resolveBelt(index?.belts, belt);
+  const { data: s } = useApi(() => real.belt(beltKey), [beltKey]);
+  const [period, setPeriod] = useState<string | null>(null);
+
+  const tiles = useMemo(() => (index ? beltTiles(index.belts, beltKey) : []), [index, beltKey]);
+  const focus = useMemo(() => unionBounds(tiles), [tiles]);
+
+  if (error) return <p className="text-muted text-sm">Real-data outputs not available — run python -m historical.run.</p>;
+
+  const years = s ? Object.keys(s.gmw_area_ha) : [];
+  const first = years[0], last = years[years.length - 1];
+  const chart = s ? s.gmw_change.map((c) => ({
+    period: c.period.replace("-", "→") + (oneYear(c.period) ? "" : "*"),
+    Gain: c.gain_ha, Loss: -c.loss_ha,
+  })) : [];
+  const yearly = s ? s.gmw_change.filter((c) => oneYear(c.period)) : [];
+  const meanLoss = yearly.length ? yearly.reduce((a, c) => a + c.loss_ha, 0) / yearly.length : 0;
+  const meanGain = yearly.length ? yearly.reduce((a, c) => a + c.gain_ha, 0) / yearly.length : 0;
+  const net = s ? s.gmw_area_ha[last] - s.gmw_area_ha[first] : 0;
+  const lt = s?.lost_to;
+  const selected = period ?? (years.length ? `${first}_${last}` : "");
 
   return (
     <div className="space-y-6">
@@ -20,112 +47,174 @@ export default function ChangesPage() {
         <div className="flex items-center gap-2 text-accent text-sm font-medium mb-1">
           <TrendingDown className="w-4 h-4" /> Change Detection
         </div>
-        <h1 className="text-2xl font-bold text-foreground">Mangrove Change Detection</h1>
-        <p className="text-muted text-sm mt-1">Loss and gain analysis across three consecutive periods.</p>
+        <h1 className="text-2xl font-bold text-foreground">Mangrove Change, {first ?? "1996"}–{last ?? "2020"}</h1>
+        <p className="text-muted text-sm mt-1 max-w-3xl">
+          Gross loss and gain between consecutive Global Mangrove Watch maps at 30 m. Net change hides the turnover
+          underneath: mangrove is lost and regained every year.
+        </p>
       </div>
 
-      {/* Period selector */}
-      <div className="flex gap-2 flex-wrap">
-        {PERIODS.map((p) => (
-          <button
-            key={p.key}
-            onClick={() => setPeriod(p)}
-            className={`px-4 py-2 rounded-xl border text-sm font-medium transition-colors ${
-              period.key === p.key
-                ? "bg-accent text-white border-accent"
-                : "bg-white border-border text-muted hover:text-foreground"
-            }`}
-          >
-            {p.label}
-          </button>
-        ))}
-      </div>
+      {index && <BeltSelect belts={index.belts} value={beltKey} onChange={setBelt} />}
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="card text-center">
-          <p className="label mb-1">Loss</p>
-          <p className="text-2xl font-bold text-danger">−{period.loss} px</p>
-        </div>
-        <div className="card text-center">
-          <p className="label mb-1">Gain</p>
-          <p className="text-2xl font-bold text-accent">+{period.gain} px</p>
-        </div>
-        <div className="card text-center">
-          <p className="label mb-1">Net Change</p>
-          <p className={`text-2xl font-bold ${period.net >= 0 ? "text-accent" : "text-danger"}`}>
-            {period.net >= 0 ? "+" : ""}{period.net} px
-          </p>
-        </div>
-        <div className="card text-center">
-          <p className="label mb-1">Net %</p>
-          <p className={`text-2xl font-bold ${period.net_pct >= 0 ? "text-accent" : "text-danger"}`}>
-            {period.net_pct >= 0 ? "+" : ""}{period.net_pct.toFixed(2)}%
-          </p>
-        </div>
-      </div>
-
-      <div className="grid lg:grid-cols-2 gap-6">
-        {/* Chart */}
-        <div className="card">
-          <h2 className="section-title mb-4">Loss vs Gain — All Periods</h2>
-          <ChangeChart />
-        </div>
-
-        {/* Change map image */}
-        <div className="card flex flex-col">
-          <h2 className="section-title mb-4">Change Map — {period.label}</h2>
-          <div className="flex-1 rounded-lg overflow-hidden bg-gray-50 flex items-center justify-center min-h-[240px]">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={api.mapImageUrl(period.change_map)}
-              alt={`Change map ${period.label}`}
-              className="max-w-full max-h-64 object-contain rounded-lg"
-              onError={(e) => {
-                (e.target as HTMLImageElement).style.display = "none";
-                const parent = (e.target as HTMLImageElement).parentElement;
-                if (parent) parent.innerHTML = '<p class="text-muted text-sm">Image not found — run pipeline first</p>';
-              }}
-            />
+      {s && (
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <Tile label={`Area ${last}`} value={fmtHa(s.gmw_area_ha[last])} sub={`${fmtHa(s.gmw_area_ha[first])} in ${first}`} />
+            <Tile label="Net change" value={`${net >= 0 ? "+" : "−"}${fmtHa(Math.abs(net))}`}
+                  sub={`${((net / s.gmw_area_ha[first]) * 100).toFixed(1)}% since ${first}`} tone={net >= 0 ? "text-accent" : "text-danger"} />
+            <Tile label="Gross loss / year" value={fmtHa(meanLoss)} sub={`mean of ${yearly.length} one-year steps`} tone="text-danger" />
+            <Tile label="Gross gain / year" value={fmtHa(meanGain)} sub="same steps" tone="text-accent" />
           </div>
-          <div className="mt-4 flex gap-4 text-xs text-muted">
-            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-red-500 inline-block" /> Loss</span>
-            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-green-500 inline-block" /> Gain</span>
-            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-gray-300 inline-block" /> No change</span>
-          </div>
-        </div>
-      </div>
 
-      {/* Summary table */}
-      <div className="card overflow-x-auto">
-        <h2 className="section-title mb-4">All Periods Summary</h2>
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-border">
-              <th className="text-left pb-3 font-semibold text-muted">Period</th>
-              <th className="text-right pb-3 font-semibold text-muted">Loss (px)</th>
-              <th className="text-right pb-3 font-semibold text-muted">Gain (px)</th>
-              <th className="text-right pb-3 font-semibold text-muted">Net (px)</th>
-              <th className="text-right pb-3 font-semibold text-muted">Net (%)</th>
-            </tr>
-          </thead>
-          <tbody>
-            {PERIODS.map((p) => (
-              <tr key={p.key} className="border-b border-border last:border-0">
-                <td className="py-3 font-medium text-foreground">{p.label}</td>
-                <td className="py-3 text-right text-danger">−{p.loss}</td>
-                <td className="py-3 text-right text-accent">+{p.gain}</td>
-                <td className={`py-3 text-right font-medium ${p.net >= 0 ? "text-accent" : "text-danger"}`}>
-                  {p.net >= 0 ? "+" : ""}{p.net}
-                </td>
-                <td className={`py-3 text-right font-medium ${p.net_pct >= 0 ? "text-accent" : "text-danger"}`}>
-                  {p.net_pct >= 0 ? "+" : ""}{p.net_pct.toFixed(2)}%
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+          <div className="grid lg:grid-cols-5 gap-6">
+            <div className="card lg:col-span-3">
+              <h2 className="section-title mb-1">Loss and gain between maps</h2>
+              <p className="text-xs text-muted mb-4">Hectares; * marks multi-year gaps between GMW maps (1996→2007, 2010→2015).</p>
+              <ResponsiveContainer width="100%" height={280}>
+                <BarChart data={chart} margin={{ top: 8, right: 8, left: 0, bottom: 0 }} barGap={2}>
+                  <CartesianGrid stroke="#EEF2F6" vertical={false} />
+                  <XAxis dataKey="period" tick={{ fontSize: 11, fill: "#64748B" }} axisLine={{ stroke: "#E2E8F0" }} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11, fill: "#64748B" }} axisLine={false} tickLine={false} width={56}
+                         tickFormatter={(v) => `${Math.abs(Number(v)).toLocaleString("en-IN")}`} />
+                  <ReferenceLine y={0} stroke="#94A3B8" />
+                  <Tooltip contentStyle={{ border: "1px solid #E2E8F0", borderRadius: 8, fontSize: 12 }}
+                           formatter={(v, name) => [fmtHa(Math.abs(Number(v))), name]} />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  <Bar dataKey="Gain" fill="#16A34A" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                  <Bar dataKey="Loss" fill="#DC2626" radius={[0, 0, 4, 4]} isAnimationActive={false} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+
+            <div className="card lg:col-span-2">
+              <h2 className="section-title mb-1">What replaced lost mangrove</h2>
+              <p className="text-xs text-muted mb-4">
+                Pixels mangrove in any map 1996–2019 but not in 2020, by their 2020 cover.
+              </p>
+              {lt && lt.total_ha > 0 && (
+                <>
+                  <div className="flex rounded-md overflow-hidden h-4 gap-0.5 bg-gray-100 mb-3">
+                    <div style={{ width: `${(lt.built_ha / lt.total_ha) * 100}%`, background: "#64748B" }} />
+                    <div style={{ width: `${(lt.water_ha / lt.total_ha) * 100}%`, background: "#2a78d6" }} />
+                    <div style={{ width: `${(lt.other_ha / lt.total_ha) * 100}%`, background: "#eda100" }} />
+                  </div>
+                  <dl className="space-y-2 text-sm">
+                    <Row color="#64748B" label="Built-up land (GHSL 2020)" ha={lt.built_ha} total={lt.total_ha} />
+                    <Row color="#2a78d6" label="Open water most of 2010–19 (erosion, ponds)" ha={lt.water_ha} total={lt.total_ha} />
+                    <Row color="#eda100" label="Other: mudflat, ponds, farmland, degraded" ha={lt.other_ha} total={lt.total_ha} />
+                  </dl>
+                  <p className="text-xs text-muted mt-3">
+                    {fmtHa(lt.total_ha)} in total. The &ldquo;other&rdquo; class is where restoration candidates come from (see Restore).
+                  </p>
+                </>
+              )}
+            </div>
+          </div>
+
+          <SentinelCard belt={beltKey} compact />
+
+          <div className="card p-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-2 pb-3">
+              <h2 className="font-semibold text-foreground">Change map</h2>
+              <select className="btn-outline py-1.5" value={selected} onChange={(e) => setPeriod(e.target.value)} aria-label="Change period">
+                <option value={`${first}_${last}`}>{first} → {last}</option>
+                {s.gmw_change.map((c) => (
+                  <option key={c.period} value={c.period.replace("-", "_")}>{c.period.replace("-", " → ")}</option>
+                ))}
+              </select>
+            </div>
+            <RealMap tiles={tiles} overlay={`change_${selected}` as OverlayName} focus={focus} height={440} />
+            <div className="flex gap-4 text-xs text-muted mt-3 px-2">
+              <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-red-600 inline-block" /> Lost</span>
+              <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-green-600 inline-block" /> Gained</span>
+              <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-green-300 inline-block" /> Unchanged mangrove</span>
+            </div>
+          </div>
+
+          <div className="card overflow-x-auto">
+            <h2 className="section-title mb-4">By region</h2>
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border text-muted">
+                  <th className="text-left pb-2 font-semibold">Region</th>
+                  <th className="text-right pb-2 font-semibold">{first}</th>
+                  <th className="text-right pb-2 font-semibold">{last}</th>
+                  <th className="text-right pb-2 font-semibold">Lost / yr</th>
+                  <th className="text-right pb-2 font-semibold">Gained / yr</th>
+                  <th className="text-right pb-2 font-semibold">To built-up</th>
+                  <th className="text-right pb-2 font-semibold">To water</th>
+                </tr>
+              </thead>
+              <tbody>
+                {s.tiles.map((t) => {
+                  const ys = t.gmw_change.filter((c) => oneYear(c.period));
+                  const l = ys.reduce((a, c) => a + c.loss_ha, 0) / Math.max(1, ys.length);
+                  const g = ys.reduce((a, c) => a + c.gain_ha, 0) / Math.max(1, ys.length);
+                  return (
+                    <tr key={t.slug} className="border-b border-border last:border-0">
+                      <td className="py-2"><Link href={`/map?tile=${t.slug}&layer=change`} className="text-foreground hover:text-accent hover:underline">{t.name}</Link></td>
+                      <td className="py-2 text-right tabular-nums">{fmtHa(t.gmw_area_ha[first])}</td>
+                      <td className="py-2 text-right tabular-nums">{fmtHa(t.gmw_area_ha[last])}</td>
+                      <td className="py-2 text-right tabular-nums text-danger">{fmtHa(l)}</td>
+                      <td className="py-2 text-right tabular-nums text-accent">{fmtHa(g)}</td>
+                      <td className="py-2 text-right tabular-nums">{fmtHa(t.lost_to.built_ha)}</td>
+                      <td className="py-2 text-right tabular-nums">{fmtHa(t.lost_to.water_ha)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="card overflow-x-auto">
+            <h2 className="section-title mb-4">All periods ({s.name})</h2>
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border text-muted">
+                  <th className="text-left pb-2 font-semibold">Period</th>
+                  <th className="text-right pb-2 font-semibold">Loss</th>
+                  <th className="text-right pb-2 font-semibold">Gain</th>
+                  <th className="text-right pb-2 font-semibold">Net</th>
+                </tr>
+              </thead>
+              <tbody>
+                {s.gmw_change.map((c) => (
+                  <tr key={c.period} className="border-b border-border last:border-0">
+                    <td className="py-2 text-foreground">{c.period.replace("-", " → ")}{oneYear(c.period) ? "" : " *"}</td>
+                    <td className="py-2 text-right tabular-nums text-danger">−{fmtHa(c.loss_ha)}</td>
+                    <td className="py-2 text-right tabular-nums text-accent">+{fmtHa(c.gain_ha)}</td>
+                    <td className={`py-2 text-right tabular-nums ${c.gain_ha - c.loss_ha >= 0 ? "text-accent" : "text-danger"}`}>
+                      {c.gain_ha - c.loss_ha >= 0 ? "+" : "−"}{fmtHa(Math.abs(c.gain_ha - c.loss_ha))}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      {!s && !error && <div className="h-64 card bg-gray-50 animate-pulse" />}
+    </div>
+  );
+}
+
+function Tile({ label, value, sub, tone = "text-foreground" }: { label: string; value: string; sub?: string; tone?: string }) {
+  return (
+    <div className="card">
+      <p className="label mb-1">{label}</p>
+      <p className={`text-2xl font-bold ${tone}`}>{value}</p>
+      {sub && <p className="text-xs text-muted mt-1">{sub}</p>}
+    </div>
+  );
+}
+
+function Row({ color, label, ha, total }: { color: string; label: string; ha: number; total: number }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <dt className="flex items-center gap-2 text-muted">
+        <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ background: color }} /> {label}
+      </dt>
+      <dd className="tabular-nums text-foreground font-medium">{fmtHa(ha)} · {((ha / total) * 100).toFixed(0)}%</dd>
     </div>
   );
 }

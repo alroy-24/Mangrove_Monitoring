@@ -1,344 +1,220 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
-import {
-  Map as MapIcon, Layers, Play, Pause,
-  Globe, Satellite, Sun, Square, X,
-} from "lucide-react";
-import MangroveMap from "@/components/mangrove-map";
-import { api } from "@/lib/api";
-import type { Basemap } from "@/components/leaflet-map-inner";
-import type { ZoneBounds, ZoneReport } from "@/lib/api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Map as MapIcon, Play, Pause, Square } from "lucide-react";
+import RealMap from "@/components/real-map";
+import BeltSelect from "@/components/belt-select";
+import ZoneReport from "@/components/zone-report";
+import { real } from "@/lib/api";
+import type { OverlayName, ZoneBounds, ZoneReport as Report } from "@/lib/api";
+import { ALL, beltTiles, unionBounds, useBelt } from "@/lib/belts";
+import { useApi, fmtHa } from "@/lib/use-api";
 
-const YEARS = [2020, 2021, 2023, 2025];
+type Layer = "risk" | "extent" | "change" | "observed" | "restoration";
 
-const SPEEDS = [
-  { label: "0.5×", ms: 3000 },
-  { label: "1×",   ms: 1500 },
-  { label: "2×",   ms: 750  },
+const LAYERS: { key: Layer; label: string }[] = [
+  { key: "risk", label: "Loss risk 2020→21" },
+  { key: "extent", label: "Mangrove extent" },
+  { key: "change", label: "Change" },
+  { key: "observed", label: "Loss since 2020" },
+  { key: "restoration", label: "Restoration" },
 ];
 
-const BASEMAPS: { key: Basemap; label: string; icon: React.ReactNode }[] = [
-  { key: "osm",   label: "Street",    icon: <Globe className="w-3.5 h-3.5" /> },
-  { key: "carto", label: "Clean",     icon: <Sun className="w-3.5 h-3.5" /> },
-  { key: "esri",  label: "Satellite", icon: <Satellite className="w-3.5 h-3.5" /> },
-];
-
-function riskTextColor(level: string) {
-  if (level === "High")   return "text-danger";
-  if (level === "Medium") return "text-warning";
-  return "text-accent";
-}
-
-function riskCardClass(level: string) {
-  if (level === "High")   return "border-danger/30 bg-red-50";
-  if (level === "Medium") return "border-warning/30 bg-amber-50";
-  return "border-accent/30 bg-green-50";
-}
+const LEGENDS: Record<Layer, { color: string; label: string }[]> = {
+  risk: [
+    { color: "rgba(22,163,74,0.45)", label: "Low < 1% / yr" },
+    { color: "#D97706", label: "Medium 1–5%" },
+    { color: "#DC2626", label: "High ≥ 5%" },
+  ],
+  extent: [{ color: "rgba(22,163,74,0.8)", label: "Mangrove (Global Mangrove Watch)" }],
+  change: [
+    { color: "#DC2626", label: "Lost" },
+    { color: "#16A34A", label: "Gained" },
+    { color: "rgba(134,239,172,0.5)", label: "Unchanged mangrove" },
+  ],
+  observed: [
+    { color: "#FCA5A5", label: "2021" }, { color: "#F87171", label: "2022" }, { color: "#EF4444", label: "2023" },
+    { color: "#DC2626", label: "2024" }, { color: "#991B1B", label: "2025 (year first seen lost, Sentinel-2)" },
+  ],
+  restoration: [
+    { color: "#6D28D9", label: "High suitability" },
+    { color: "rgba(139,92,246,0.6)", label: "Medium suitability" },
+  ],
+};
 
 export default function MapPage() {
-  const [year, setYear]           = useState(2025);
-  const [showRisk, setShowRisk]   = useState(false);
-  const [basemap, setBasemap]     = useState<Basemap>("osm");
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [speedIdx, setSpeedIdx]   = useState(1);
-  const [drawMode, setDrawMode]   = useState(false);
-  const [zoneReport, setZoneReport] = useState<ZoneReport | null>(null);
+  const { data: index, error } = useApi(real.index);
+  const [belt, setBelt] = useBelt();
+  const [layer, setLayer] = useState<Layer>("risk");
+  const [year, setYear] = useState(2020);
+  const [period, setPeriod] = useState("1996_2020");
+  const [playing, setPlaying] = useState(false);
+  const [drawMode, setDrawMode] = useState(false);
+  const [report, setReport] = useState<Report | null>(null);
   const [zoneLoading, setZoneLoading] = useState(false);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [zoneError, setZoneError] = useState<string | null>(null);
+  const [zoneOpen, setZoneOpen] = useState(false);
 
-  // Time-lapse loop
+  const years = useMemo(() => index?.years ?? [], [index]);
+  const periods = useMemo(() => {
+    const ps = years.slice(1).map((y, i) => [years[i], y]);
+    return years.length ? [[years[0], years[years.length - 1]], ...ps] : [];
+  }, [years]);
+
+  const tiles = useMemo(() => (index ? beltTiles(index.belts, ALL) : []), [index]);
+  // Sentinel-2 observed loss exists only for belts that have been scored with historical.sentinel
+  const observedTiles = useMemo(
+    () => (index ? beltTiles(index.belts.filter((b) => b.sentinel_validation), ALL) : []), [index]);
+  // Deep links: /map?tile=<slug>&layer=<risk|extent|change|restoration> focuses one region
+  const [tileFocus, setTileFocus] = useState<string | null>(null);
   useEffect(() => {
-    if (isPlaying) {
-      const ms = SPEEDS[speedIdx].ms;
-      intervalRef.current = setInterval(() => {
-        setYear(prev => {
-          const idx = YEARS.indexOf(prev);
-          return YEARS[(idx + 1) % YEARS.length];
-        });
-        setShowRisk(false);
-      }, ms);
-    } else {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    }
-    return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
-  }, [isPlaying, speedIdx]);
+    const q = new URLSearchParams(window.location.search);
+    const l = q.get("layer");
+    if (l && LAYERS.some((x) => x.key === l)) setLayer(l as Layer);
+    setTileFocus(q.get("tile"));
+  }, []);
+  const focus = useMemo(() => {
+    if (!index) return null;
+    const t = tileFocus ? tiles.find((x) => x.slug === tileFocus) : null;
+    return t ? unionBounds([t]) : unionBounds(beltTiles(index.belts, belt));
+  }, [index, belt, tiles, tileFocus]);
 
-  const handleZoneSelect = useCallback(async (bounds: ZoneBounds) => {
+  // Time-lapse over the GMW years
+  useEffect(() => {
+    if (!playing || !years.length) return;
+    const id = setInterval(() => setYear((y) => years[(years.indexOf(y) + 1) % years.length]), 1200);
+    return () => clearInterval(id);
+  }, [playing, years]);
+
+  const overlay: OverlayName = layer === "risk" ? "risk"
+    : layer === "restoration" ? "restoration"
+    : layer === "observed" ? "s2loss"
+    : layer === "extent" ? `gmw_${year}` : (`change_${period}` as OverlayName);
+
+  const onZone = useCallback(async (b: ZoneBounds) => {
+    setDrawMode(false);
+    setZoneOpen(true);
     setZoneLoading(true);
-    setZoneReport(null);
+    setZoneError(null);
+    setReport(null);
     try {
-      const data = await api.riskZoneQuery(bounds);
-      setZoneReport(data);
-    } catch {
-      // silently fail; user can retry
+      setReport(await real.zoneQuery(b));
+    } catch (e) {
+      setZoneError((e as Error).message);
     } finally {
       setZoneLoading(false);
-      setDrawMode(false);
     }
   }, []);
 
+  const current = index?.belts.find((b) => b.key === belt);
+
   return (
     <div className="space-y-5">
-      {/* Header */}
       <div>
         <div className="flex items-center gap-2 text-accent text-sm font-medium mb-1">
           <MapIcon className="w-4 h-4" /> Interactive Map
         </div>
-        <h1 className="text-2xl font-bold text-foreground">Vasai–Konkan Mangrove Map</h1>
-        <p className="text-muted text-sm mt-1">
-          Pan, zoom, animate years, switch basemaps, or draw a zone to get an instant risk report.
+        <h1 className="text-2xl font-bold text-foreground">India&apos;s Mangrove Belts at 30 m</h1>
+        <p className="text-muted text-sm mt-1 max-w-3xl">
+          Global Mangrove Watch history (1996–2020) and a loss-risk forecast for every mangrove pixel in
+          {index ? ` ${index.totals?.n_tiles} regions across ${index.belts.length} belts` : " the mapped belts"}.
+          Click any pixel to see its history and <em>why</em> it is at risk, or draw a zone for a report.
         </p>
       </div>
 
-      {/* Controls row */}
-      <div className="flex flex-wrap gap-3 items-center">
+      {error && <div className="card text-sm text-muted">Real-data outputs not available: {error}. Run <code>python -m historical.run</code>.</div>}
 
-        {/* Year selector */}
-        <div className="flex items-center gap-1 bg-white border border-border rounded-xl p-1">
-          {YEARS.map((y) => (
+      {index && (
+        <div className="space-y-3">
+          <BeltSelect belts={index.belts} value={belt} onChange={(b) => { setBelt(b); setTileFocus(null); }} allowAll />
+          <div className="flex flex-wrap gap-3 items-center">
+            <div className="flex items-center gap-1 bg-white border border-border rounded-xl p-1" role="radiogroup" aria-label="Map layer">
+              {LAYERS.map((l) => (
+                <button key={l.key} role="radio" aria-checked={layer === l.key}
+                        onClick={() => { setLayer(l.key); setPlaying(false); }}
+                        className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                          layer === l.key ? "bg-accent text-white" : "text-muted hover:text-foreground"}`}>
+                  {l.label}
+                </button>
+              ))}
+            </div>
+
+            {layer === "extent" && (
+              <div className="flex flex-wrap items-center gap-1 bg-white border border-border rounded-xl p-1">
+                <button onClick={() => setPlaying((p) => !p)} aria-label={playing ? "Pause time-lapse" : "Play time-lapse"}
+                        className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-sm font-medium ${
+                          playing ? "bg-accent text-white" : "text-muted hover:text-foreground"}`}>
+                  {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                </button>
+                {years.map((y) => (
+                  <button key={y} onClick={() => { setYear(y); setPlaying(false); }}
+                          className={`px-2 py-1.5 rounded-lg text-xs font-semibold ${
+                            year === y ? "bg-gray-100 text-foreground" : "text-muted hover:text-foreground"}`}>
+                    {y}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {layer === "change" && (
+              <select className="btn-outline py-2" value={period} onChange={(e) => setPeriod(e.target.value)}
+                      aria-label="Change period">
+                {periods.map(([a, b]) => (
+                  <option key={`${a}_${b}`} value={`${a}_${b}`}>{a} → {b}</option>
+                ))}
+              </select>
+            )}
+
             <button
-              key={y}
-              onClick={() => { setYear(y); setShowRisk(false); setIsPlaying(false); }}
-              className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                year === y && !showRisk
-                  ? "bg-accent text-white"
-                  : "text-muted hover:text-foreground"
-              }`}
+              onClick={() => { setDrawMode((v) => !v); }}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl border text-sm font-medium transition-colors ${
+                drawMode ? "bg-blue-600 text-white border-blue-600" : "bg-white border-border text-muted hover:text-foreground"}`}
             >
-              {y}
+              <Square className="w-4 h-4" /> {drawMode ? "Cancel drawing" : "Draw zone"}
             </button>
-          ))}
-        </div>
-
-        {/* Time-lapse controls */}
-        <div className="flex items-center gap-1 bg-white border border-border rounded-xl p-1">
-          <button
-            onClick={() => setIsPlaying(v => !v)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-              isPlaying ? "bg-accent text-white" : "text-muted hover:text-foreground"
-            }`}
-          >
-            {isPlaying
-              ? <><Pause className="w-3.5 h-3.5" /> Pause</>
-              : <><Play  className="w-3.5 h-3.5" /> Play</>
-            }
-          </button>
-          {SPEEDS.map((s, i) => (
-            <button
-              key={s.label}
-              onClick={() => setSpeedIdx(i)}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                speedIdx === i
-                  ? "bg-gray-100 text-foreground"
-                  : "text-muted hover:text-foreground"
-              }`}
-            >
-              {s.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Risk layer toggle */}
-        <button
-          onClick={() => { setShowRisk(v => !v); setIsPlaying(false); }}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl border text-sm font-medium transition-colors ${
-            showRisk
-              ? "bg-warning text-white border-warning"
-              : "bg-white border-border text-muted hover:text-foreground"
-          }`}
-        >
-          <Layers className="w-4 h-4" />
-          Risk Layer
-        </button>
-
-        {/* Basemap selector */}
-        <div className="flex items-center gap-1 bg-white border border-border rounded-xl p-1">
-          {BASEMAPS.map(({ key, label, icon }) => (
-            <button
-              key={key}
-              onClick={() => setBasemap(key)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                basemap === key
-                  ? "bg-foreground text-white"
-                  : "text-muted hover:text-foreground"
-              }`}
-            >
-              {icon} {label}
-            </button>
-          ))}
-        </div>
-
-        {/* Draw zone */}
-        <button
-          onClick={() => { setDrawMode(v => !v); setZoneReport(null); }}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl border text-sm font-medium transition-colors ${
-            drawMode
-              ? "bg-blue-600 text-white border-blue-600"
-              : "bg-white border-border text-muted hover:text-foreground"
-          }`}
-        >
-          <Square className="w-4 h-4" />
-          {drawMode ? "Cancel Draw" : "Draw Zone"}
-        </button>
-      </div>
-
-      {/* Status banners */}
-      {isPlaying && (
-        <div className="flex items-center gap-2 text-sm text-accent font-medium bg-accent-light border border-accent/20 rounded-xl px-4 py-2.5">
-          <span className="w-2 h-2 rounded-full bg-accent animate-pulse flex-shrink-0" />
-          Time-lapse playing — Year <strong>{year}</strong> · {SPEEDS[speedIdx].label} speed · Click any year to stop
+          </div>
         </div>
       )}
-      {drawMode && !isPlaying && (
+
+      {drawMode && (
         <div className="flex items-center gap-2 text-sm text-blue-700 bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5">
           <Square className="w-4 h-4 flex-shrink-0" />
-          Click once to anchor your zone, click again to complete it — an instant risk report will appear below.
+          Click one corner of the zone, then the opposite corner. The report covers every mapped region the zone touches.
         </div>
       )}
 
-      {/* Map */}
       <div className="rounded-xl overflow-hidden border border-border shadow-card">
-        <MangroveMap
-          selectedYear={year}
-          showRisk={showRisk}
-          basemap={basemap}
-          drawMode={drawMode}
-          onZoneSelect={handleZoneSelect}
-        />
+        <RealMap tiles={layer === "observed" ? observedTiles : tiles} overlay={index ? overlay : null} focus={focus} drawMode={drawMode} onZoneSelect={onZone} height={560} />
       </div>
 
-      {/* Zone risk report */}
-      {(zoneLoading || zoneReport) && (
-        <div className={`card border ${zoneReport ? riskCardClass(zoneReport.dominant_risk) : "border-border"}`}>
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="font-semibold text-foreground flex items-center gap-2">
-              <Square className="w-4 h-4 text-accent" />
-              Zone Risk Report
-            </h3>
-            <button
-              onClick={() => setZoneReport(null)}
-              className="text-muted hover:text-foreground transition-colors"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          {zoneLoading ? (
-            <div className="h-20 bg-gray-100 rounded-lg animate-pulse" />
-          ) : zoneReport && (
-            <div className="space-y-4">
-              {/* KPI row */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                <div>
-                  <p className="label mb-1">Area</p>
-                  <p className="font-bold text-foreground text-lg">{zoneReport.area_ha.toFixed(1)} ha</p>
-                  <p className="text-xs text-muted">{zoneReport.total_pixels.toLocaleString()} pixels</p>
-                </div>
-                <div>
-                  <p className="label mb-1">Dominant Risk</p>
-                  <p className={`font-bold text-2xl ${riskTextColor(zoneReport.dominant_risk)}`}>
-                    {zoneReport.dominant_risk}
-                  </p>
-                </div>
-                <div>
-                  <p className="label mb-1">Carbon Stock</p>
-                  <p className="font-bold text-foreground text-lg">
-                    {zoneReport.carbon_stock_tco2 >= 1000
-                      ? `${(zoneReport.carbon_stock_tco2 / 1000).toFixed(1)}k`
-                      : zoneReport.carbon_stock_tco2.toFixed(0)} tCO₂
-                  </p>
-                </div>
-                <div>
-                  <p className="label mb-1">Annual Value</p>
-                  <p className="font-bold text-foreground text-lg">
-                    ₹{(zoneReport.annual_value_inr / 100000).toFixed(1)}L/yr
-                  </p>
-                </div>
-              </div>
-
-              {/* Stacked risk bar */}
-              <div>
-                <p className="label mb-2">Risk Distribution</p>
-                <div className="flex rounded-full overflow-hidden h-3 gap-px bg-gray-100">
-                  <div
-                    style={{ width: `${zoneReport.risk_distribution.low.pct}%` }}
-                    className="bg-accent transition-all duration-500"
-                    title={`Low: ${zoneReport.risk_distribution.low.pct}%`}
-                  />
-                  <div
-                    style={{ width: `${zoneReport.risk_distribution.medium.pct}%` }}
-                    className="bg-warning transition-all duration-500"
-                    title={`Medium: ${zoneReport.risk_distribution.medium.pct}%`}
-                  />
-                  <div
-                    style={{ width: `${zoneReport.risk_distribution.high.pct}%` }}
-                    className="bg-danger transition-all duration-500"
-                    title={`High: ${zoneReport.risk_distribution.high.pct}%`}
-                  />
-                </div>
-                <div className="flex gap-4 mt-1.5 text-xs text-muted">
-                  <span className="flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-accent inline-block" />
-                    Low {zoneReport.risk_distribution.low.pct}%
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-warning inline-block" />
-                    Med {zoneReport.risk_distribution.medium.pct}%
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-danger inline-block" />
-                    High {zoneReport.risk_distribution.high.pct}%
-                  </span>
-                </div>
-              </div>
-
-              <p className="text-xs text-muted">
-                Zone bounds: {zoneReport.zone.lat_min.toFixed(2)}–{zoneReport.zone.lat_max.toFixed(2)}°N,{" "}
-                {zoneReport.zone.lng_min.toFixed(2)}–{zoneReport.zone.lng_max.toFixed(2)}°E
-              </p>
-            </div>
-          )}
-        </div>
+      {zoneOpen && (
+        <ZoneReport report={report} loading={zoneLoading} error={zoneError}
+                    onClose={() => { setZoneOpen(false); setReport(null); }} />
       )}
 
-      {/* Legend */}
-      <div className="card flex flex-wrap gap-6">
+      <div className="card flex flex-wrap items-center gap-x-8 gap-y-3">
         <div>
-          <p className="label mb-2">Mangrove Layer</p>
-          <div className="flex items-center gap-4 text-sm text-muted">
-            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-green-600 inline-block" /> Mangrove Forest</span>
-            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-blue-300 inline-block" /> Water / Creek</span>
-            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-gray-200 inline-block" /> Non-Mangrove</span>
+          <p className="label mb-2">{LAYERS.find((l) => l.key === layer)?.label}{layer === "extent" ? ` · ${year}` : ""}</p>
+          <div className="flex flex-wrap items-center gap-4 text-sm text-muted">
+            {LEGENDS[layer].map((l) => (
+              <span key={l.label} className="flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-sm inline-block" style={{ background: l.color }} /> {l.label}
+              </span>
+            ))}
           </div>
         </div>
-        <div>
-          <p className="label mb-2">Risk Layer</p>
-          <div className="flex items-center gap-4 text-sm text-muted">
-            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-green-500 inline-block" /> Low Risk</span>
-            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-yellow-400 inline-block" /> Medium Risk</span>
-            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-red-500 inline-block" /> High Risk</span>
+        {current && (
+          <div className="text-xs text-muted ml-auto">
+            {current.name}, {current.state}: {fmtHa(current.area_ha[String(index!.last_year)])} of mangrove in {index!.last_year},
+            {" "}{current.tiles.length} region{current.tiles.length === 1 ? "" : "s"}
           </div>
-        </div>
-        <div className="text-xs text-muted ml-auto self-center">
-          Source: GMW v3.0 (JAXA) · Binary classification · {year}
-        </div>
+        )}
       </div>
 
-      {/* Info cards */}
-      <div className="grid sm:grid-cols-3 gap-4">
-        {[
-          { label: "Study Area",      value: "Vasai to Sindhudurg", sub: "~400 km coastline" },
-          { label: "Lat / Lng Bounds",value: "15.5–19.5°N",         sub: "72.7–73.9°E" },
-          { label: "Data Source",     value: "GMW v3.0 (JAXA)", sub: "Pre-classified binary raster" },
-        ].map(({ label, value, sub }) => (
-          <div key={label} className="card text-center">
-            <p className="label mb-1">{label}</p>
-            <p className="font-semibold text-foreground">{value}</p>
-            <p className="text-xs text-muted">{sub}</p>
-          </div>
-        ))}
-      </div>
+      <p className="text-xs text-muted">
+        Sources: Global Mangrove Watch v3 (Bunting et al. 2022) via Earth Engine; risk model trained on GMW change
+        2007–2019 (see Model). Pixels are 30 m; outlines show the mapped regions. Country borders from LSIB (approximate).
+      </p>
     </div>
   );
 }

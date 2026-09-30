@@ -39,8 +39,9 @@ TILE   = 1024
 
 
 def initialize(project: str):
-    import ee
-    ee.Initialize(project=project)
+    """User credentials on a laptop, a service-account key on a server (see ee_auth.py)."""
+    import ee_auth
+    ee_auth.initialize(project)
 
 
 class EarthEngineSceneSource:
@@ -193,27 +194,31 @@ class EarthEngineSceneSource:
 
     def download(self, image) -> np.ndarray:
         """Sample `image` on the analysis grid; masked pixels become NaN."""
-        g = self.grid
-        expr = image.rename("v").toFloat().unmask(NODATA)
-        out = np.full(g.shape, np.nan, dtype=np.float32)
+        return download_grid(self.ee, image, self.grid)
 
-        def fetch(r0, c0):
-            th, tw = min(TILE, g.h - r0), min(TILE, g.w - c0)
-            arr = self.ee.data.computePixels({
-                "expression": expr,
-                "fileFormat": "NUMPY_NDARRAY",
-                "grid": {
-                    "dimensions": {"width": tw, "height": th},
-                    "affineTransform": {
-                        "scaleX": g.dlng, "shearX": 0, "translateX": g.lng_min + c0 * g.dlng,
-                        "shearY": 0, "scaleY": -g.dlat, "translateY": g.lat_max - r0 * g.dlat,
-                    },
-                    "crsCode": "EPSG:4326",
+
+def download_grid(ee, image, g: AnalysisGrid) -> np.ndarray:
+    """Sample an Earth Engine image on `g` in tiles; masked pixels become NaN."""
+    expr = image.rename("v").toFloat().unmask(NODATA)
+    out = np.full(g.shape, np.nan, dtype=np.float32)
+
+    def fetch(r0, c0):
+        th, tw = min(TILE, g.h - r0), min(TILE, g.w - c0)
+        arr = ee.data.computePixels({
+            "expression": expr,
+            "fileFormat": "NUMPY_NDARRAY",
+            "grid": {
+                "dimensions": {"width": tw, "height": th},
+                "affineTransform": {
+                    "scaleX": g.dlng, "shearX": 0, "translateX": g.lng_min + c0 * g.dlng,
+                    "shearY": 0, "scaleY": -g.dlat, "translateY": g.lat_max - r0 * g.dlat,
                 },
-            })["v"]
-            out[r0:r0 + th, c0:c0 + tw] = np.where(arr == NODATA, np.nan, arr)
+                "crsCode": "EPSG:4326",
+            },
+        })["v"]
+        out[r0:r0 + th, c0:c0 + tw] = np.where(arr == NODATA, np.nan, arr)
 
-        tiles = [(r, c) for r in range(0, g.h, TILE) for c in range(0, g.w, TILE)]
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            list(pool.map(lambda rc: fetch(*rc), tiles))
-        return out
+    tiles = [(r, c) for r in range(0, g.h, TILE) for c in range(0, g.w, TILE)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda rc: fetch(*rc), tiles))
+    return out

@@ -13,3 +13,7 @@ python-multipart>=0.0.6
 shap>=0.44.0
 python-dotenv>=1.0.0
 earthengine-api>=1.0.0
+# Real-data belt models (explanations, /api/real/predict) and the demo model pickle
+xgboost>=2.0
+# Optional data assistant (/api/assistant): active only with ANTHROPIC_API_KEY
+anthropic>=1.9,<2

@@ -2,6 +2,8 @@
 Configuration settings for Mangrove Loss Prediction project
 """
 
+import os
+
 # Study Area
 STUDY_AREA = "Vasai–Konkan Coast, Maharashtra"
 LATITUDE_BOUNDS = (15.5, 19.5)
@@ -67,6 +69,11 @@ LIVE_REGION = {
     "lng_bounds":   (72.75, 73.10),
     "resolution_m": 30,
 }
+# Any tile from regions.py can be tracked instead: LIVE_REGION=<slug> in backend/.env
+# (e.g. sundarbans_east). Changing it starts real-data tracking afresh for that tile.
+if os.getenv("LIVE_REGION"):
+    from regions import live_region
+    LIVE_REGION = live_region(os.environ["LIVE_REGION"])
 LIVE_BACKFILL_DAYS = 120   # history processed on first start (builds the baseline)
 LIVE_POLL_HOURS    = 6     # how often to check Earth Engine for new passes
 

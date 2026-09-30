@@ -3,6 +3,9 @@ STAGE 4: Final Outputs
 Generate visualizations and maps for outputs
 """
 
+import json
+from datetime import datetime, timezone
+
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -11,6 +14,7 @@ from matplotlib.colors import ListedColormap
 from matplotlib import cm
 from pathlib import Path
 from PIL import Image
+from realtime.grid import AnalysisGrid
 import config
 
 
@@ -45,12 +49,14 @@ class OutputGenerator:
         return rgba
 
     @staticmethod
-    def _risk_heatmap_overlay(risk_map: np.ndarray) -> np.ndarray:
+    def _risk_heatmap_overlay(risk_map: np.ndarray, mangrove_map=None) -> np.ndarray:
         """Continuous risk (0-1) → RdYlGn_r colormap, alpha proportional to risk."""
         colormap = cm.RdYlGn_r
         rgba = (colormap(risk_map) * 255).astype(np.uint8)
         # Low-risk pixels mostly transparent; high-risk pixels fully opaque
         rgba[:, :, 3] = np.clip(risk_map * 220 + 20, 0, 230).astype(np.uint8)
+        if mangrove_map is not None:
+            rgba[mangrove_map == 0, 3] = 0      # no mangrove, nothing to lose
         return rgba
 
     @staticmethod
@@ -115,10 +121,11 @@ class OutputGenerator:
         self._rgba_to_png(self._change_overlay(loss_map, gain_map), overlay_path)
         print(f"✓ Saved: {overlay_path}")
     
-    def plot_risk_heatmap(self, risk_map, title="Mangrove Loss Risk Heatmap"):
+    def plot_risk_heatmap(self, risk_map, mangrove_map=None, title="Mangrove Loss Risk Heatmap"):
         """Plot risk prediction heatmap and save transparent overlay."""
         fig, ax = plt.subplots(figsize=(10, 8))
-        im = ax.imshow(risk_map, cmap='RdYlGn_r', interpolation='bilinear', vmin=0, vmax=1)
+        shown = risk_map if mangrove_map is None else np.ma.masked_where(mangrove_map == 0, risk_map)
+        im = ax.imshow(shown, cmap='RdYlGn_r', interpolation='nearest', vmin=0, vmax=1)
         ax.set_title(title, fontsize=14, fontweight='bold')
         ax.set_xlabel('Longitude Index')
         ax.set_ylabel('Latitude Index')
@@ -130,14 +137,16 @@ class OutputGenerator:
         plt.close()
 
         overlay_path = self.output_dir / "risk_heatmap_overlay.png"
-        self._rgba_to_png(self._risk_heatmap_overlay(risk_map), overlay_path)
+        self._rgba_to_png(self._risk_heatmap_overlay(risk_map, mangrove_map), overlay_path)
         print(f"✓ Saved: {overlay_path}")
     
     def plot_risk_zones(self, zones, title="Mangrove Risk Zones"):
         """Plot classified risk zones and save transparent overlay."""
         fig, ax = plt.subplots(figsize=(10, 8))
         zone_cmap = ListedColormap(['green', 'yellow', 'red'])
-        im = ax.imshow(zones, cmap=zone_cmap, interpolation='nearest')
+        # -1 = not mangrove: left blank
+        im = ax.imshow(np.ma.masked_less(zones, 0), cmap=zone_cmap, interpolation='nearest',
+                       vmin=-0.5, vmax=2.5)
         ax.set_title(title, fontsize=14, fontweight='bold')
         ax.set_xlabel('Longitude Index')
         ax.set_ylabel('Latitude Index')
@@ -183,6 +192,92 @@ class OutputGenerator:
         print(f"✓ Saved: {save_path}")
         plt.close()
     
+    def write_summary_json(self, detector, predictor, zones, risk_map, data_source):
+        """
+        Machine-readable results for the API: coverage, change and risk in pixels
+        *and* hectares (pixel area from the real bounding box), plus model metrics.
+        """
+        years = sorted(detector.classification_maps.keys())
+        maps  = detector.classification_maps
+        grid  = AnalysisGrid(config.LATITUDE_BOUNDS, config.LONGITUDE_BOUNDS, maps[years[0]].shape)
+        total = int(maps[years[0]].size)
+
+        coverage = {}
+        for y in years:
+            px = int(maps[y].sum())
+            coverage[str(y)] = {
+                "mangrove_px": px, "total_px": total,
+                "coverage_pct": round(px / total * 100, 2),
+                "area_ha": round(grid.mask_area_ha(maps[y]), 1),
+            }
+
+        changes = {}
+        for y1, y2 in zip(years, years[1:]):
+            loss, gain, _ = detector.detect_changes(y1, y2)
+            base = int(maps[y1].sum()) or 1
+            net  = int(gain.sum()) - int(loss.sum())
+            changes[f"{y1}-{y2}"] = {
+                "loss_px": int(loss.sum()), "gain_px": int(gain.sum()),
+                "net_change_px": net, "net_change_pct": round(net / base * 100, 2),
+                "loss_ha": round(grid.mask_area_ha(loss), 1),
+                "gain_ha": round(grid.mask_area_ha(gain), 1),
+            }
+
+        risk = None
+        if zones is not None:
+            n_mg = int((zones >= 0).sum()) or 1
+            risk = {
+                "forecast_from_year": years[-1],
+                "scope": "mangrove pixels only",
+                "total_px": int((zones >= 0).sum()),
+                "thresholds": config.RISK_THRESHOLDS,
+                "zones": {
+                    name: {
+                        "count": int((zones == z).sum()),
+                        "pct": round(float((zones == z).sum()) / n_mg * 100, 2),
+                        "area_ha": round(grid.mask_area_ha(zones == z), 1),
+                    }
+                    for z, name in enumerate(["low", "medium", "high"])
+                },
+                "mean_probability": round(float(risk_map[zones >= 0].mean()), 4),
+            }
+            np.save(self.output_dir / "risk_map.npy", risk_map.astype(np.float32))
+            np.save(self.output_dir / "risk_zones.npy", zones.astype(np.int8))
+
+        model = None
+        if predictor.is_trained:
+            model = {
+                "algorithm": {"xgb": "XGBoost Classifier", "rf": "Random Forest",
+                              "lr": "Logistic Regression"}[predictor.model_type],
+                "params": ({"n_estimators": config.XGB_N_ESTIMATORS, "max_depth": config.XGB_MAX_DEPTH,
+                            "learning_rate": config.XGB_LEARNING_RATE}
+                           if predictor.model_type == "xgb" else
+                           {"n_estimators": config.RF_N_ESTIMATORS, "max_depth": config.RF_MAX_DEPTH}),
+                "class_balancing": "SMOTE" if config.USE_SMOTE else "class weights",
+                "labels": "observed loss: mangrove in year t, not mangrove at the next survey",
+                "n_features": len(predictor.feature_names),
+                **(predictor.evaluation or {}),
+            }
+
+        summary = {
+            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "region": config.STUDY_AREA,
+            "lat_bounds": list(config.LATITUDE_BOUNDS),
+            "lng_bounds": list(config.LONGITUDE_BOUNDS),
+            "grid_shape": list(maps[years[0]].shape),
+            "pixel_area_ha": round(grid.mask_area_ha(np.ones_like(maps[years[0]])) / total, 2),
+            "data_source": data_source,
+            "years": years,
+            "coverage": coverage,
+            "changes": changes,
+            "risk": risk,
+            "model": model,
+        }
+        path = self.output_dir / "pipeline_summary.json"
+        path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        print(f"✓ Saved: {path}")
+        return summary
+
     def generate_summary_report(self, detector, predictor, change_metrics):
         """Generate text summary report"""
         report = []
@@ -215,6 +310,16 @@ class OutputGenerator:
         report.append("-"*60)
         report.append(f"Model Type: {predictor.model_type.upper()}")
         report.append(f"Training Status: {'✓ Trained' if predictor.is_trained else '✗ Not Trained'}")
+        ev = predictor.evaluation
+        if ev:
+            m = ev["test_metrics"]
+            report.append("Labels: observed loss (mangrove in year t, gone by the next survey)")
+            report.append(f"Evaluation: train {', '.join(ev['train_periods'])} → "
+                          f"test {ev['test_period']} (temporal hold-out)")
+            report.append(f"  ROC-AUC {m['roc_auc']}, average precision {m['avg_precision']} "
+                          f"(base rate {m['base_rate']:.2%})")
+            report.append(f"  Precision {m['precision']}, recall {m['recall']}, F1 {m['f1_score']}")
+            report.append(f"  Spatial block CV AUC (training periods): {ev['spatial_cv_auc']['mean']}")
         
         report.append("\nOutput Maps Generated:")
         report.append("  • Historical loss maps")
@@ -267,24 +372,23 @@ def run_stage4(detector, engineer, predictor):
             change_metrics[f"{year1}→{year2}"] = metrics
     
     # Plot risk prediction (if model trained)
+    zones = risk_map = None
     if predictor.is_trained and engineer.features_df is not None:
         ref_map = detector.classification_maps[years[-1]]
-        risk_proba, risk_map = predictor.predict_risk(
-            engineer.features_df,
-            shape=ref_map.shape
-        )
-        
-        generator.plot_risk_heatmap(risk_map)
-        
-        zones, zone_counts = predictor.classify_risk_zones(risk_map)
+        _, risk_map = predictor.predict_risk(engineer.features_df, shape=ref_map.shape)
+
+        generator.plot_risk_heatmap(risk_map, ref_map)
+
+        zones, _ = predictor.classify_risk_zones(risk_map, ref_map)
         generator.plot_risk_zones(zones)
     
     # Plot change timeline
     if change_metrics:
         generator.plot_change_timeline(change_metrics)
     
-    # Generate summary report
+    # Generate summary report + JSON for the API
     generator.generate_summary_report(detector, predictor, change_metrics)
+    generator.write_summary_json(detector, predictor, zones, risk_map, detector.data_source)
     
     return generator
 

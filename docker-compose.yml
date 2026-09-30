@@ -1,34 +1,58 @@
+# Mangrove Monitor on one machine (see DEPLOY.md).
+#
+#   docker compose up -d --build                      # http://<host>:3000, API on :8002
+#   DOMAIN=mangroves.example.org PUBLIC_API_URL=https://mangroves.example.org \
+#   CORS_ORIGINS=https://mangroves.example.org docker compose --profile https up -d --build
+#                                                     # HTTPS on one origin via Caddy
+#
+# backend/.env holds EE_PROJECT, LIVE_SOURCE, TELEGRAM_BOT_TOKEN and, on a server,
+# EE_SERVICE_ACCOUNT_KEY=/secrets/ee-key.json (put the key in ./secrets/).
 services:
   backend:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    ports:
-      - "8000:8000"
+    env_file: backend/.env
     environment:
-      - CORS_ORIGINS=http://localhost:3000
-      - LOG_LEVEL=INFO
-    # Mount outputs/models as volumes so you can re-run the ML pipeline
-    # without rebuilding the image. Remove these for a fully immutable image.
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "8002:8000"
     volumes:
-      - ./mangrove_loss_prediction/outputs:/app/mangrove_loss_prediction/outputs
-      - ./mangrove_loss_prediction/models:/app/mangrove_loss_prediction/models
+      - backend-data:/app/backend/data        # alerts DB, watch zones, tracker state, evidence
+      - ./secrets:/secrets:ro                 # Earth Engine service-account key
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
 
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile
       args:
-        - NEXT_PUBLIC_API_URL=http://localhost:8000
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8002}
     ports:
       - "3000:3000"
     depends_on:
       backend:
         condition: service_healthy
     restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+      ADMIN_USER: ${ADMIN_USER:-}                     # used by the optional basic_auth block
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      - backend
+      - frontend
+    restart: unless-stopped
+
+volumes:
+  backend-data:
+  caddy-data:

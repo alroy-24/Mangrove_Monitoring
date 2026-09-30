@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS watch_zones (
     telegram_chat_id    INTEGER,
     telegram_chat_title TEXT,
     notified_count      INTEGER NOT NULL DEFAULT 0,
+    language            TEXT NOT NULL DEFAULT 'en',
     last_notified       TEXT,
     last_error          TEXT,
     created_at          TEXT NOT NULL
@@ -81,6 +82,11 @@ class AlertStore:
         self._lock = threading.Lock()
         with self._lock:
             self._conn.executescript(_SCHEMA)
+            # Migrations for databases created by earlier versions
+            cols = {r[1] for r in self._conn.execute("PRAGMA table_info(watch_zones)")}
+            if "language" not in cols:
+                self._conn.execute("ALTER TABLE watch_zones ADD COLUMN language TEXT NOT NULL DEFAULT 'en'")
+                self._conn.commit()
 
     # ── Scenes ───────────────────────────────────────────────────────────────
 

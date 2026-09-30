@@ -106,6 +106,7 @@ class LiveMonitor:
         self._dirty = False          # real-data session changed since the last save
         self._resume_on_start = False
         self.on_confirmed = None     # callback(alert) — watch-zone notifications
+        self.annotate = lambda alert: alert   # adds model risk / CRZ context before an alert leaves the monitor
 
         # Simulation is a throwaway demo: its rows never outlive the process.
         self.store.clear(SIMULATION)
@@ -326,14 +327,14 @@ class LiveMonitor:
                     # a pass replayed after a restore can re-confirm: notify only once
                     if self.on_confirmed and current["status"] != "confirmed":
                         try:
-                            self.on_confirmed(alert)
+                            self.on_confirmed(self._annotated(alert))
                         except Exception:
                             logger.exception("Watch-zone notification failed")
                 else:
                     alert = self.store.update_alert(alert_id, status="expired", last_seen=acquired)
 
             session.alert_pixels[alert["id"]] = ev.pixels
-            self._publish("alert", alert)
+            self._publish("alert", self._annotated(alert))
 
         scene_row = self.store.add_scene(
             source=session.mode, sensor=scene.sensor, acquired=acquired,
@@ -349,10 +350,22 @@ class LiveMonitor:
             raise KeyError(alert_id)
         if alert["status"] not in ("pending", "confirmed"):
             raise ValueError(f"Alert is already {alert['status']}")
-        alert = self.store.update_alert(alert_id, status=verdict, reviewed_at=_now(), review_note=note)
+        alert = self._annotated(self.store.update_alert(alert_id, status=verdict, reviewed_at=_now(), review_note=note))
         self._publish("alert", alert)
         self._publish("status", self.status())
         return alert
+
+    def _annotated(self, alert: dict) -> dict:
+        try:
+            return self.annotate(alert)
+        except Exception:
+            logger.exception("Annotating alert %s failed", alert.get("id"))
+            return alert
+
+    @property
+    def s1_orbit(self):
+        """Radar orbit direction the real-data tracker uses (for matching evidence imagery)."""
+        return getattr(getattr(self._ee_session, "source", None), "s1_orbit", None)
 
     # ── Status ───────────────────────────────────────────────────────────────
 

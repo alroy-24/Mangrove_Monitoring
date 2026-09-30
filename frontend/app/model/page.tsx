@@ -1,108 +1,181 @@
 "use client";
 
-import { Info, CheckCircle } from "lucide-react";
-import FeatureImportanceChart from "@/components/feature-importance-chart";
+import { Info, ShieldAlert } from "lucide-react";
+import BeltSelect from "@/components/belt-select";
+import SentinelCard from "@/components/sentinel-card";
+import {
+  BacktestChart, CalibrationChart, ImportanceBars, TransferMatrix, ValidationBars,
+} from "@/components/model-charts";
+import { demo, real } from "@/lib/api";
+import { resolveBelt, useBelt } from "@/lib/belts";
+import { useApi, fmtHa, fmtInt } from "@/lib/use-api";
 
-const METRICS = [
-  { label: "Accuracy",  value: "96.0%", color: "text-accent" },
-  { label: "ROC-AUC",   value: "0.931", color: "text-teal" },
-  { label: "Precision", value: "96.0%", color: "text-accent" },
-  { label: "Recall",    value: "95.0%", color: "text-teal" },
-  { label: "F1 Score",  value: "0.955", color: "text-accent" },
-];
-
-const CONFIG = [
-  { param: "Algorithm",         value: "XGBoost Classifier" },
-  { param: "Estimators",        value: "300 trees" },
-  { param: "Max Depth",         value: "6" },
-  { param: "Learning Rate",     value: "0.05" },
-  { param: "Class Balancing",   value: "SMOTE" },
-  { param: "Cross-Validation",  value: "Spatial Block CV (4×4)" },
-  { param: "Train/Test Split",  value: "80% / 20%" },
-  { param: "Feature Scaling",   value: "StandardScaler" },
-  { param: "Training Samples",  value: "~52,428 pixels" },
-  { param: "Features",          value: "9 per pixel" },
-];
+const pct = (x: number) => `${(x * 100).toFixed(0)}%`;
 
 export default function ModelPage() {
+  const { data: index } = useApi(real.index);
+  const [belt, setBelt] = useBelt();
+  const beltKey = resolveBelt(index?.belts, belt);
+  const { data: s, error } = useApi(() => real.belt(beltKey), [beltKey]);
+  const { data: nat } = useApi(real.national);
+
+  const best = s?.results[s.final_model];
+  const f = s?.forecast;
+
   return (
     <div className="space-y-6">
       <div>
         <div className="flex items-center gap-2 text-muted text-sm font-medium mb-1">
           <Info className="w-4 h-4" /> Model Information
         </div>
-        <h1 className="text-2xl font-bold text-foreground">ML Model Details</h1>
-        <p className="text-muted text-sm mt-1">
-          XGBoost classifier trained on GMW v3.0 mangrove data with SMOTE class balancing and spatial block cross-validation for the Vasai–Konkan study area.
+        <h1 className="text-2xl font-bold text-foreground">How Good Are the Loss Forecasts?</h1>
+        <p className="text-muted text-sm mt-1 max-w-3xl">
+          One model per belt, trained on Global Mangrove Watch change 2007–2018 and judged on 2018→19, a year it never
+          saw, plus regions it never saw and belts it was not trained on.
         </p>
       </div>
 
-      {/* Metrics */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
-        {METRICS.map(({ label, value, color }) => (
-          <div key={label} className="card text-center">
-            <p className="label mb-1">{label}</p>
-            <p className={`text-2xl font-bold ${color}`}>{value}</p>
-          </div>
-        ))}
-      </div>
+      {index && <BeltSelect belts={index.belts} value={beltKey} onChange={setBelt} />}
+      {error && <div className="card text-sm text-muted">Model outputs not available: {error}</div>}
 
-      <div className="grid lg:grid-cols-2 gap-6">
-        {/* Configuration table */}
-        <div className="card">
-          <h2 className="section-title mb-4">Model Configuration</h2>
-          <table className="w-full text-sm">
-            <tbody>
-              {CONFIG.map(({ param, value }) => (
-                <tr key={param} className="border-b border-border last:border-0">
-                  <td className="py-2.5 text-muted">{param}</td>
-                  <td className="py-2.5 font-medium text-foreground text-right">{value}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Feature importance */}
-        <div className="card">
-          <h2 className="section-title mb-4">Feature Importances</h2>
-          <FeatureImportanceChart />
-        </div>
-      </div>
-
-      {/* Interpretation */}
-      <div className="card">
-        <h2 className="section-title mb-4">Model Interpretation</h2>
-        <div className="grid sm:grid-cols-2 gap-4">
-          {[
-            { title: "NDVI Trend (26.2%)", desc: "The rate of vegetation health change is the strongest predictor. Declining NDVI over consecutive years strongly signals upcoming canopy loss." },
-            { title: "Aquaculture Distance (19.8%)", desc: "Proximity to shrimp and fish pond zones reflects direct habitat conversion pressure — the second-largest driver of mangrove loss on the Konkan coast." },
-            { title: "Distance to Urban (17.5%)", desc: "Proximity to urban areas reflects encroachment, pollution, and land-use conversion. Vasai-Virar's rapid growth makes this critical in the northern zone." },
-            { title: "Elevation Risk (14.2%)", desc: "Low-lying tidal flats are more vulnerable to sea-level rise, storm surge, and tidal inundation — especially at creek mouths." },
-            { title: "Fragmentation (7.1%)", desc: "Isolated edge pixels lose canopy cover ~3× faster than interior pixels due to greater exposure to salt spray, desiccation, and wave action." },
-            { title: "Current Status (9.8%)", desc: "Whether a pixel is currently classified as mangrove provides baseline context; existing cover indicates some ecological resilience." },
-          ].map(({ title, desc }) => (
-            <div key={title} className="flex gap-3 p-4 bg-gray-50 rounded-xl border border-border">
-              <CheckCircle className="w-5 h-5 text-accent flex-shrink-0 mt-0.5" />
-              <div>
-                <p className="font-semibold text-sm text-foreground mb-1">{title}</p>
-                <p className="text-xs text-muted leading-relaxed">{desc}</p>
-              </div>
+      {s && best && f && (
+        <>
+          <div className="card border-accent/30">
+            <div className="flex items-center gap-2 text-accent text-sm font-semibold mb-1">
+              <ShieldAlert className="w-4 h-4" /> Real data · {s.name}, {s.state} · {s.tiles.length} regions at {s.resolution_m} m
             </div>
-          ))}
-        </div>
-      </div>
+            <p className="text-muted text-sm leading-relaxed">
+              Label: {s.label}. Trained on {s.train_periods.length} one-year periods ({s.train_periods[0]} … {s.train_periods[s.train_periods.length - 1]};{" "}
+              {fmtInt(s.n_train)} sampled pixels, {fmtInt(s.n_train_lost)} lost), scored on <strong>{s.test_period}</strong>{" "}
+              ({fmtInt(best.n_pixels)} mangrove pixels, {fmtInt(best.n_lost)} lost, {fmtHa(best.lost_ha)}).
+              {s.tiles_missing.length > 0 && ` Not yet included: ${s.tiles_missing.join(", ")}.`}
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-5">
+              <Metric label="ROC-AUC, held-out year" value={best.roc_auc.toFixed(2)} note="0.5 = chance" tone="text-teal" />
+              <Metric label="Loss caught, riskiest 10%" value={pct(best.loss_caught_top10pct)} note="of next year's loss" tone="text-accent" />
+              <Metric label="Avg. precision" value={best.avg_precision.toFixed(2)} note={`base rate ${(best.base_rate * 100).toFixed(1)}%`} tone="text-teal" />
+              <Metric label={`Forecast ${f.from_year}→${f.to_year}`} value={fmtHa(f.expected_loss_ha)}
+                      note={f.range_ha ? `range ${fmtHa(f.range_ha[0])}–${fmtHa(f.range_ha[1])}` : ""} tone="text-danger" />
+            </div>
+          </div>
 
-      {/* Notes */}
-      <div className="card bg-blue-50 border-blue-100">
-        <h2 className="section-title mb-2 text-blue-800">Production Notes</h2>
-        <ul className="text-sm text-blue-700 space-y-1 list-disc list-inside leading-relaxed">
-          <li>Classification maps use <strong>GMW v3.0</strong> (Global Mangrove Watch, JAXA) as the real-data base; year-on-year changes for 2021–2025 are applied via calibrated loss rates.</li>
-          <li>Urban, coastline, and aquaculture masks are synthetic proxies; replace with OSM building footprints, real coastline GeoJSON, and state GIS aquaculture data in production.</li>
-          <li>Elevation proxy should be replaced with SRTM 30m DEM or ICESat-2 coastal elevation data for production deployments.</li>
-          <li>Model should be retrained annually as new GMW layers become available.</li>
-        </ul>
-      </div>
+          <SentinelCard belt={beltKey} />
+
+          <div className="grid lg:grid-cols-2 gap-6">
+            <div className="card overflow-x-auto">
+              <h2 className="section-title mb-1">Models on the held-out year</h2>
+              <p className="text-xs text-muted mb-4">Same unseen year for all. Baselines are single rules the models must beat.</p>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-muted">
+                    <th className="text-left pb-2 font-semibold">Model</th>
+                    <th className="text-right pb-2 font-semibold">AUC</th>
+                    <th className="text-right pb-2 font-semibold">Avg. prec.</th>
+                    <th className="text-right pb-2 font-semibold">Top 10%</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.entries(s.results).filter(([, r]) => r).map(([name, r]) => (
+                    <tr key={name} className={`border-b border-border last:border-0 ${name === s.final_model ? "font-semibold" : ""}`}>
+                      <td className={`py-2 ${name.startsWith("Baseline") ? "text-muted" : "text-foreground"}`}>{name}</td>
+                      <td className="py-2 text-right tabular-nums">{r!.roc_auc.toFixed(3)}</td>
+                      <td className="py-2 text-right tabular-nums">{r!.avg_precision.toFixed(3)}</td>
+                      <td className="py-2 text-right tabular-nums">{pct(r!.loss_caught_top10pct)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="text-xs text-muted mt-3 leading-relaxed">
+                &ldquo;Unseen tile&rdquo;: each region is scored by a model trained on the belt&apos;s other regions only, so it tests a new
+                place as well as a new year.
+                {s.results["U-Net (spatial CNN)"] && (
+                  <> The U-Net sees ~2 km windows of the same features plus the last three maps; the map forecast stays
+                  with XGBoost because every pixel&apos;s risk can be explained exactly with TreeSHAP.</>
+                )}
+              </p>
+            </div>
+
+            <div className="card">
+              <h2 className="section-title mb-1">What drives the forecast</h2>
+              <p className="text-xs text-muted mb-4">Mean absolute TreeSHAP effect over every 2020 mangrove pixel ({s.final_model}).</p>
+              <ImportanceBars items={s.feature_importances} />
+            </div>
+          </div>
+
+          <div className="grid lg:grid-cols-3 gap-6">
+            <div className="card">
+              <h2 className="section-title mb-1">Random CV flatters</h2>
+              <p className="text-xs text-muted mb-4">
+                Neighbouring pixels are near-copies, so a random split leaks answers into training.
+              </p>
+              <ValidationBars v={s.validation} />
+            </div>
+            <div className="card">
+              <h2 className="section-title mb-1">Calibration ({s.test_period})</h2>
+              <p className="text-xs text-muted mb-2">
+                Forecast vs observed loss rate per probability bin (dot size = share of mangrove). On the line = well calibrated.
+                Expected {fmtHa(s.calibration.expected_ha)}, observed {fmtHa(s.calibration.observed_ha)}; Brier {s.calibration.brier}.
+              </p>
+              <CalibrationChart bins={s.calibration.bins} />
+            </div>
+            <div className="card">
+              <h2 className="section-title mb-1">Backtests: total loss</h2>
+              <p className="text-xs text-muted mb-2">
+                Each period predicted by a model trained on all the others. The spread sets the forecast range.
+              </p>
+              <BacktestChart backtests={s.backtests} />
+            </div>
+          </div>
+        </>
+      )}
+
+      {nat && (
+        <div className="card">
+          <h2 className="section-title mb-1">Does a model travel to another belt?</h2>
+          <p className="text-xs text-muted mb-4 max-w-3xl">
+            ROC-AUC on each belt&apos;s held-out year (2018→19) for a model trained on another belt&apos;s history. The diagonal is
+            the belt&apos;s own model; the last row is trained on every other belt pooled. Hover a cell for the share of loss caught
+            in the riskiest 10%.
+          </p>
+          <TransferMatrix n={nat} />
+        </div>
+      )}
+
+      <DemoSection />
     </div>
+  );
+}
+
+function Metric({ label, value, note, tone }: { label: string; value: string; note: string; tone: string }) {
+  return (
+    <div className="text-center">
+      <p className="label mb-1">{label}</p>
+      <p className={`text-2xl font-bold ${tone}`}>{value}</p>
+      <p className="text-xs text-muted">{note}</p>
+    </div>
+  );
+}
+
+/** The original 256×256 Konkan pipeline (main.py) on synthetic maps, kept for reference. */
+function DemoSection() {
+  const { data: m } = useApi(demo.modelInfo);
+  if (!m) return null;
+  const t = m.metrics;
+  return (
+    <details className="card">
+      <summary className="cursor-pointer font-semibold text-foreground">
+        Original pipeline on synthetic maps (Vasai–Konkan 256×256 demo)
+      </summary>
+      <div className="mt-4 space-y-3 text-sm text-muted leading-relaxed">
+        <p>
+          The first version of this project trained {m.algorithm} on synthetic yearly maps (the Global Mangrove Watch
+          download failed, so a generator stood in). Evaluated honestly on a later period ({m.test_period}), it scores
+          ROC-AUC {t.roc_auc?.toFixed(2) ?? "–"} with spatial CV {m.spatial_cv_auc.mean?.toFixed(2) ?? "–"}: near chance, because
+          the simulated change has no real pattern to learn. Earlier write-ups quoted ~96% accuracy from labels that were a
+          rule over the model&apos;s own inputs. Everything above replaces it with real Global Mangrove Watch data.
+        </p>
+        <p className="text-xs">Run {new Date(m.generated_at).toLocaleString()} · {m.data_source}</p>
+      </div>
+    </details>
   );
 }

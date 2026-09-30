@@ -3,6 +3,7 @@ FastAPI backend for Mangrove Monitor — Vasai–Konkan Coast
 Serves pre-generated pipeline outputs as JSON + image endpoints.
 """
 
+import json
 import logging
 import sys
 import os
@@ -61,6 +62,10 @@ OUTPUT_DIR = PROJECT_DIR / "outputs"
 MODEL_DIR  = PROJECT_DIR / "models"
 
 from live import router as live_router, on_startup as live_startup, on_shutdown as live_shutdown  # noqa: E402
+from realtime.grid import AnalysisGrid  # noqa: E402
+from historical_routes import router as real_router  # noqa: E402
+from assistant import router as assistant_router  # noqa: E402
+from config import RISK_THRESHOLDS  # noqa: E402
 
 
 @asynccontextmanager
@@ -82,6 +87,8 @@ app.add_middleware(
 
 
 app.include_router(live_router)
+app.include_router(real_router)
+app.include_router(assistant_router)
 
 
 @app.exception_handler(Exception)
@@ -91,107 +98,102 @@ async def _global_error_handler(request: Request, exc: Exception):
 
 
 # ── Lazy-loaded model ─────────────────────────────────────────────────────────
-_model_bundle = None
-
 def get_model():
-    global _model_bundle
-    if _model_bundle is None:
-        model_path = MODEL_DIR / "risk_model.pkl"
-        if model_path.exists():
-            with open(model_path, "rb") as f:
-                _model_bundle = pickle.load(f)
-            logger.info("Model loaded from %s", model_path)
-        else:
-            logger.warning("Model not found at %s — using heuristic fallback", model_path)
-    return _model_bundle
+    """The trained risk model; reloaded automatically after the pipeline is re-run."""
+    model_path = MODEL_DIR / "risk_model.pkl"
+    bundle = _load_cached(model_path, lambda p: pickle.loads(p.read_bytes()))
+    if bundle is None:
+        logger.warning("Model not found at %s — using heuristic fallback", model_path)
+    return bundle
 
-# ── Static data (loaded once) ──────────────────────────────────────────────────
-COVERAGE_DATA = {
-    2020: {"coverage_pct": 22.1, "mangrove_px": 14533, "total_px": 65536},
-    2021: {"coverage_pct": 22.2, "mangrove_px": 14545, "total_px": 65536},
-    2023: {"coverage_pct": 22.3, "mangrove_px": 14613, "total_px": 65536},
-    2025: {"coverage_pct": 22.1, "mangrove_px": 14478, "total_px": 65536},
+
+# ── Pipeline outputs (written by main.py; reloaded when the files change) ─────
+FEATURE_LABELS = {
+    "ndvi_trend":             "NDVI Trend",
+    "distance_to_urban":      "Distance to Urban",
+    "distance_to_coast":      "Distance to Coast",
+    "previous_loss_count":    "Previous Loss Count",
+    "water_proximity":        "Water Proximity",
+    "current_mangrove":       "Current Status",
+    "aquaculture_proximity":  "Aquaculture Distance",
+    "elevation_proxy":        "Elevation Risk",
+    "mangrove_fragmentation": "Fragmentation",
 }
 
-CHANGE_DATA = {
-    "2020-2021": {"loss_px": 312,  "gain_px": 324,  "net_change_px": 12,   "net_change_pct": 0.02},
-    "2021-2023": {"loss_px": 285,  "gain_px": 353,  "net_change_px": 68,   "net_change_pct": 0.10},
-    "2023-2025": {"loss_px": 398,  "gain_px": 263,  "net_change_px": -135, "net_change_pct": -0.21},
-}
+_file_cache: dict = {}
 
-RISK_DATA = {
-    "low":    {"count": 63364, "pct": 96.8},
-    "medium": {"count": 2052,  "pct": 3.1},
-    "high":   {"count": 120,   "pct": 0.2},
-}
 
-MODEL_INFO = {
-    "algorithm": "XGBoost Classifier",
-    "n_estimators": 300,
-    "max_depth": 6,
-    "learning_rate": 0.05,
-    "class_balancing": "SMOTE",
-    "cross_validation": "Spatial Block CV (4×4 grid)",
-    "random_state": 42,
-    "n_features": 9,
-    "train_test_split": "80/20",
-    "metrics": {
-        "accuracy": 0.96,
-        "roc_auc": 0.931,
-        "precision": 0.96,
-        "recall": 0.95,
-        "f1_score": 0.955,
-    },
-    "feature_importances": [
-        {"feature": "NDVI Trend",              "importance": 0.262},
-        {"feature": "Aquaculture Distance",    "importance": 0.198},
-        {"feature": "Distance to Urban",       "importance": 0.175},
-        {"feature": "Elevation Risk",          "importance": 0.142},
-        {"feature": "Current Status",          "importance": 0.098},
-        {"feature": "Fragmentation",           "importance": 0.071},
-        {"feature": "Distance to Coast",       "importance": 0.034},
-        {"feature": "Previous Loss Count",     "importance": 0.014},
-        {"feature": "Water Proximity",         "importance": 0.006},
-    ],
-}
+def _load_cached(path: Path, loader):
+    """Load a file once and again only when its mtime changes."""
+    if not path.exists():
+        return None
+    mtime = path.stat().st_mtime
+    hit = _file_cache.get(path)
+    if hit is None or hit[0] != mtime:
+        hit = (mtime, loader(path))
+        _file_cache[path] = hit
+    return hit[1]
+
+
+def get_summary() -> dict:
+    summary = _load_cached(OUTPUT_DIR / "pipeline_summary.json",
+                           lambda p: json.loads(p.read_text(encoding="utf-8")))
+    if summary is None:
+        raise HTTPException(status_code=503, detail="pipeline_summary.json not found — run main.py first")
+    return summary
 
 # ── Endpoints ──────────────────────────────────────────────────────────────────
 
 @app.get("/api/health")
 def health():
+    summary_path = OUTPUT_DIR / "pipeline_summary.json"
+    real_index = OUTPUT_DIR / "real" / "index.json"
+    belts = json.loads(real_index.read_text(encoding="utf-8"))["belts"] if real_index.exists() else []
     return {
         "status": "ok",
-        "model_loaded": get_model() is not None,
-        "outputs_available": (OUTPUT_DIR / "features.csv").exists(),
-        "region": "Vasai–Konkan Coast, Maharashtra",
+        "real_outputs_available": real_index.exists(),
+        "real_belts": [b["key"] for b in belts],
+        "demo_model_loaded": get_model() is not None,
+        "demo_outputs_available": summary_path.exists(),
     }
 
 
 @app.get("/api/coverage")
 def coverage():
-    """Mangrove coverage per year."""
+    """Mangrove coverage per year (pixels and hectares)."""
+    s = get_summary()
     return {
-        "years": list(COVERAGE_DATA.keys()),
-        "data": COVERAGE_DATA,
-        "region": "Vasai–Konkan Coast, Maharashtra",
-        "lat_bounds": [15.5, 19.5],
-        "lng_bounds": [72.7, 73.9],
+        "years": s["years"],
+        "data": s["coverage"],
+        "region": s["region"],
+        "lat_bounds": s["lat_bounds"],
+        "lng_bounds": s["lng_bounds"],
+        "grid_shape": s["grid_shape"],
+        "pixel_area_ha": s["pixel_area_ha"],
+        "data_source": s["data_source"],
     }
 
 
 @app.get("/api/changes")
 def changes():
-    """Loss/gain pixel counts per period."""
-    return {"periods": CHANGE_DATA}
+    """Loss/gain per period (pixels and hectares)."""
+    s = get_summary()
+    return {"periods": s["changes"], "data_source": s["data_source"]}
 
 
 @app.get("/api/risk-summary")
 def risk_summary():
-    """Risk zone distribution."""
+    """Forecast risk zone distribution over current mangrove pixels."""
+    risk = get_summary()["risk"]
+    if risk is None:
+        raise HTTPException(status_code=503, detail="No risk forecast — the model was not trained")
+    z = risk["zones"]
     return {
-        "zones": RISK_DATA,
-        "total_pixels": 65536,
-        "summary": "96.8% of analysed pixels are low-risk; 3.1% medium; 0.2% high-risk.",
+        **risk,
+        "total_pixels": risk["total_px"],
+        "summary": (f"Of {risk['total_px']:,} mangrove pixels in {risk['forecast_from_year']}, "
+                    f"{z['low']['pct']}% are low-risk, {z['medium']['pct']}% medium "
+                    f"and {z['high']['pct']}% high-risk for loss by the next survey."),
     }
 
 
@@ -209,8 +211,23 @@ def features():
 
 @app.get("/api/model-info")
 def model_info():
-    """Model configuration and performance metrics."""
-    return MODEL_INFO
+    """Model configuration and honestly evaluated metrics from the last pipeline run."""
+    s = get_summary()
+    m = s["model"]
+    if m is None:
+        raise HTTPException(status_code=503, detail="Model not trained — run main.py")
+    return {
+        **m,
+        **m["params"],
+        "metrics": m["test_metrics"],
+        "feature_importances": [
+            {"feature": FEATURE_LABELS.get(d["feature"], d["feature"]), "key": d["feature"],
+             "importance": d["importance"]}
+            for d in m["feature_importances"]
+        ],
+        "data_source": s["data_source"],
+        "generated_at": s["generated_at"],
+    }
 
 
 class PredictRequest(BaseModel):
@@ -232,7 +249,12 @@ def predict(req: PredictRequest):
     shap_values: dict = {}
     expected_value: float = 0.2
 
-    if bundle is None:
+    if req.current_mangrove == 0:
+        # The model is trained on mangrove pixels only: with no mangrove there is nothing to lose.
+        prob = 0.0
+        shap_values = {n: 0.0 for n in FEATURE_NAMES}
+        expected_value = 0.0
+    elif bundle is None:
         # Heuristic fallback — also doubles as SHAP proxy
         contribs = {
             "ndvi_trend":              round(max(0.0, -req.ndvi_trend) * 0.26, 4),
@@ -343,53 +365,33 @@ def map_image(image_type: str):
 
 # ── Analytics endpoints ────────────────────────────────────────────────────────
 
-# Constants for the Vasai–Konkan study area
-PX_AREA_HA       = 0.01          # 10m × 10m pixel = 0.01 ha
-C_STOCK_TC_HA    = 900.0         # tonne C / ha (tropical mangrove, above + below ground)
-CO2_PER_TC       = 3.67          # tCO2 per tC (molecular weight ratio)
-SEQ_RATE_TCO2_HA = 6.0           # tCO2 sequestered / ha / year
-CARBON_PRICE_INR = 1250.0        # ₹ / tCO2 (voluntary carbon market)
-CARBON_PRICE_USD = 15.0          # $ / tCO2
-
-# Ecosystem services (₹ / ha / year)  — literature values for Konkan coast
-ESV = {
-    "fisheries":         150000,
-    "coastal_protection": 80000,
-    "carbon_market":       7500,  # 6 tCO2 × ₹1,250
-    "biodiversity":        20000,
-}
-ESV_TOTAL = sum(ESV.values())  # ₹2,57,500 / ha / year
-
-PIXEL_COUNTS = {2020: 14533, 2021: 14545, 2023: 14613, 2025: 14478}
+# Carbon and ecosystem-value constants (shared with the real-data endpoints). Areas come from
+# the pipeline summary, where pixel area is computed from the study-area bounds (not assumed).
+from valuation import (  # noqa: E402
+    C_STOCK_TC_HA, CO2_PER_TC, SEQ_RATE_TCO2_HA, CARBON_PRICE_INR, ESV, ESV_TOTAL,
+    carbon_metrics as _carbon_metrics,
+)
 
 
-def _carbon_metrics(px: int) -> dict:
-    ha = px * PX_AREA_HA
-    stock_tco2  = ha * C_STOCK_TC_HA * CO2_PER_TC
-    annual_seq  = ha * SEQ_RATE_TCO2_HA
-    return {
-        "pixels": px,
-        "area_ha": round(ha, 2),
-        "carbon_stock_tco2": round(stock_tco2, 0),
-        "annual_seq_tco2": round(annual_seq, 1),
-        "carbon_value_inr": round(annual_seq * CARBON_PRICE_INR, 0),
-        "carbon_value_usd": round(annual_seq * CARBON_PRICE_USD, 0),
-    }
+def _yearly_area_ha() -> dict:
+    """{year: mangrove area in ha} from the last pipeline run."""
+    return {int(y): v["area_ha"] for y, v in get_summary()["coverage"].items()}
 
 
 @app.get("/api/analytics/carbon")
 def analytics_carbon():
     """Carbon sequestration metrics per year."""
-    yearly = {yr: _carbon_metrics(px) for yr, px in PIXEL_COUNTS.items()}
-
-    baseline  = _carbon_metrics(PIXEL_COUNTS[2020])
-    current   = _carbon_metrics(PIXEL_COUNTS[2025])
-    lost_px   = PIXEL_COUNTS[2020] - PIXEL_COUNTS[2025]
-    lost_ha   = lost_px * PX_AREA_HA
+    areas = _yearly_area_ha()
+    first, last = min(areas), max(areas)
+    yearly    = {yr: _carbon_metrics(ha) for yr, ha in areas.items()}
+    current   = yearly[last]
+    lost_ha   = max(0.0, areas[first] - areas[last])
     lost_tco2 = lost_ha * C_STOCK_TC_HA * CO2_PER_TC
 
     return {
         "yearly": yearly,
+        "first_year": first,
+        "last_year": last,
         "summary": {
             "total_area_ha_2025":        current["area_ha"],
             "total_carbon_stock_tco2":   current["carbon_stock_tco2"],
@@ -399,21 +401,22 @@ def analytics_carbon():
             "carbon_value_inr_per_year": current["carbon_value_inr"],
         },
         "constants": {
-            "pixel_area_ha": PX_AREA_HA,
+            "pixel_area_ha": get_summary()["pixel_area_ha"],
             "carbon_stock_tc_per_ha": C_STOCK_TC_HA,
             "co2_per_tc": CO2_PER_TC,
             "seq_rate_tco2_per_ha_yr": SEQ_RATE_TCO2_HA,
             "carbon_price_inr_per_tco2": CARBON_PRICE_INR,
         },
+        "data_source": get_summary()["data_source"],
     }
 
 
 @app.get("/api/analytics/economic")
 def analytics_economic():
     """Ecosystem services economic value per year."""
+    areas = _yearly_area_ha()
     yearly = {}
-    for yr, px in PIXEL_COUNTS.items():
-        ha = px * PX_AREA_HA
+    for yr, ha in areas.items():
         yearly[yr] = {
             "area_ha": round(ha, 2),
             "fisheries_inr":          round(ha * ESV["fisheries"], 0),
@@ -424,8 +427,8 @@ def analytics_economic():
             "total_usd":              round(ha * ESV_TOTAL / 83, 0),  # approx USD
         }
 
-    current_ha   = PIXEL_COUNTS[2025] * PX_AREA_HA
-    lost_ha      = (PIXEL_COUNTS[2020] - PIXEL_COUNTS[2025]) * PX_AREA_HA
+    current_ha = areas[max(areas)]
+    lost_ha    = max(0.0, areas[min(areas)] - current_ha)
 
     return {
         "yearly": yearly,
@@ -556,49 +559,36 @@ class ZoneQueryRequest(BaseModel):
 
 @app.post("/api/risk-zone-query")
 def risk_zone_query(req: ZoneQueryRequest):
-    """Return risk stats for a geographic bounding box drawn on the map."""
-    study_lat_range = 19.5 - 15.5   # 4 degrees
-    study_lng_range = 73.9 - 72.7   # 1.2 degrees
+    """
+    Risk stats for a bounding box drawn on the map, read from the model's
+    forecast risk map: only mangrove pixels whose centre lies inside the box count.
+    """
+    s = get_summary()
+    risk_map = _load_cached(OUTPUT_DIR / "risk_map.npy", np.load)
+    zones    = _load_cached(OUTPUT_DIR / "risk_zones.npy", np.load)
+    if risk_map is None or zones is None:
+        raise HTTPException(status_code=503, detail="Risk map not found — run main.py first")
 
-    lat_range = min(req.lat_max, 19.5) - max(req.lat_min, 15.5)
-    lng_range = min(req.lng_max, 73.9) - max(req.lng_min, 72.7)
-
-    if lat_range <= 0 or lng_range <= 0:
+    grid = AnalysisGrid(tuple(s["lat_bounds"]), tuple(s["lng_bounds"]), zones.shape)
+    lats = np.array([grid.row_lat(r) for r in range(grid.h)])
+    lngs = np.array([grid.col_lng(c) for c in range(grid.w)])
+    rows = (lats >= req.lat_min) & (lats <= req.lat_max)
+    cols = (lngs >= req.lng_min) & (lngs <= req.lng_max)
+    if not rows.any() or not cols.any():
         raise HTTPException(status_code=400, detail="Zone is outside the study area bounds.")
 
-    area_frac = (lat_range / study_lat_range) * (lng_range / study_lng_range)
-    total_px = max(1, int(65536 * area_frac))
+    in_box = np.outer(rows, cols)
+    counts = {name: int(((zones == z) & in_box).sum()) for z, name in enumerate(["low", "medium", "high"])}
+    total_px = sum(counts.values())
+    area_ha  = grid.mask_area_ha(in_box & (zones >= 0))
 
-    # Northern areas (near 19°N, Vasai) are more urbanised → higher risk
-    lat_center = (req.lat_min + req.lat_max) / 2
-    urban_factor = (lat_center - 15.5) / 4.0  # 0 at south, 1 at north
-
-    # Risk increases toward the north (Vasai urban zone) and near coast (west)
-    lng_center = (req.lng_min + req.lng_max) / 2
-    coast_factor = max(0.0, 1.0 - (lng_center - 72.7) / 0.6)  # 1 at coast, 0 at ~73.3°E
-
-    combined_factor = urban_factor * 0.7 + coast_factor * 0.3
-
-    high_pct   = min(0.15, 0.005 + combined_factor * 0.12)   # ~0.5% south → ~12.5% Vasai coast
-    medium_pct = min(0.25, 0.030 + combined_factor * 0.18)   # ~3%   south → ~21%   Vasai coast
-    low_pct    = 1.0 - high_pct - medium_pct
-
-    high_px   = int(total_px * high_pct)
-    medium_px = int(total_px * medium_pct)
-    low_px    = total_px - high_px - medium_px
-
-    area_ha = total_px * PX_AREA_HA
-
-    if high_pct > 0.05:
-        dominant = "High"
-    elif medium_pct > 0.07:
-        dominant = "Medium"
-    else:
-        dominant = "Low"
+    mean_risk = float(risk_map[in_box & (zones >= 0)].mean()) if total_px else 0.0
+    low_t, med_t = RISK_THRESHOLDS["low"], RISK_THRESHOLDS["medium"]
+    dominant = "High" if mean_risk > med_t else "Medium" if mean_risk > low_t else "Low"
 
     logger.info(
-        "zone-query lat=[%.2f,%.2f] lng=[%.2f,%.2f] dominant=%s area_ha=%.1f",
-        req.lat_min, req.lat_max, req.lng_min, req.lng_max, dominant, area_ha,
+        "zone-query lat=[%.2f,%.2f] lng=[%.2f,%.2f] mangrove_px=%d mean_risk=%.3f",
+        req.lat_min, req.lat_max, req.lng_min, req.lng_max, total_px, mean_risk,
     )
     return {
         "zone": {
@@ -610,10 +600,10 @@ def risk_zone_query(req: ZoneQueryRequest):
         "total_pixels": total_px,
         "area_ha": round(area_ha, 2),
         "risk_distribution": {
-            "low":    {"pixels": low_px,    "pct": round(low_pct    * 100, 1)},
-            "medium": {"pixels": medium_px, "pct": round(medium_pct * 100, 1)},
-            "high":   {"pixels": high_px,   "pct": round(high_pct   * 100, 1)},
+            name: {"pixels": n, "pct": round(n / total_px * 100, 1) if total_px else 0.0}
+            for name, n in counts.items()
         },
+        "mean_risk": round(mean_risk, 4),
         "dominant_risk": dominant,
         "carbon_stock_tco2": round(area_ha * C_STOCK_TC_HA * CO2_PER_TC, 0),
         "annual_value_inr":  round(area_ha * ESV_TOTAL, 0),

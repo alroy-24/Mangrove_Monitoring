@@ -13,7 +13,11 @@ async function post<T>(path: string, body: unknown): Promise<T> {
     body: JSON.stringify(body),
     cache: "no-store",
   });
-  if (!res.ok) throw new Error(`API ${path} failed: ${res.status}`);
+  if (!res.ok) {
+    let detail = `${res.status}`;
+    try { detail = (await res.json()).detail ?? detail; } catch { /* not JSON */ }
+    throw new Error(detail);
+  }
   return res.json();
 }
 
@@ -23,69 +27,6 @@ async function del<T>(path: string): Promise<T> {
   return res.json();
 }
 
-export type CoverageYear = {
-  coverage_pct: number;
-  mangrove_px: number;
-  total_px: number;
-};
-
-export type CoverageResponse = {
-  years: number[];
-  data: Record<number, CoverageYear>;
-  region: string;
-  lat_bounds: [number, number];
-  lng_bounds: [number, number];
-};
-
-export type ChangePeriod = {
-  loss_px: number;
-  gain_px: number;
-  net_change_px: number;
-  net_change_pct: number;
-};
-
-export type ChangesResponse = { periods: Record<string, ChangePeriod> };
-
-export type RiskZone = { count: number; pct: number };
-export type RiskSummaryResponse = {
-  zones: { low: RiskZone; medium: RiskZone; high: RiskZone };
-  total_pixels: number;
-  summary: string;
-};
-
-export type FeatureStats = Record<string, Record<string, number>>;
-export type FeaturesResponse = {
-  columns: string[];
-  stats: FeatureStats;
-  row_count: number;
-};
-
-export type FeatureImportance = { feature: string; importance: number };
-export type ModelInfoResponse = {
-  algorithm: string;
-  n_estimators: number;
-  max_depth: number;
-  metrics: Record<string, number>;
-  feature_importances: FeatureImportance[];
-};
-
-export type PredictRequest = {
-  ndvi_trend: number;
-  distance_to_urban: number;
-  distance_to_coast: number;
-  previous_loss_count: number;
-  water_proximity: number;
-  current_mangrove: number;
-};
-
-export type PredictResponse = {
-  probability: number;
-  risk_level: "Low" | "Medium" | "High";
-  color: string;
-  recommendation: string;
-  inputs: PredictRequest;
-};
-
 export type ZoneBounds = {
   lat_min: number;
   lat_max: number;
@@ -93,18 +34,314 @@ export type ZoneBounds = {
   lng_max: number;
 };
 
+export type RiskZoneName = "low" | "medium" | "high";
+export type RiskZone = { count: number; pct: number; area_ha: number };
+export type FeatureImportance = { feature: string; key: string; importance: number; mean_abs_shap?: number };
+
+// ── Real data: GMW v3 history + loss-risk models across India's mangrove belts ──
+
+export type ModelScore = {
+  roc_auc: number;
+  avg_precision: number;
+  loss_caught_top5pct: number;
+  loss_caught_top10pct: number;
+  base_rate: number;
+  n_pixels: number;
+  n_lost: number;
+  lost_ha: number;
+};
+
+export type GmwChange = { period: string; loss_ha: number; gain_ha: number; persistent_share?: number | null };
+export type LostTo = { total_ha: number; built_ha: number; water_ha: number; other_ha: number };
+export type RestorationSummary = {
+  candidate_ha: number; high_ha: number; medium_ha: number; n_sites: number;
+  thresholds?: { medium: number; high: number };
+};
+export type Driver = {
+  key: string;
+  feature: string;
+  contrib: number;          // log-odds contribution (TreeSHAP)
+  odds_factor: number;      // exp(contrib): how many times the odds of loss
+  value?: number;           // the feature's value (pixel) or mean (zone)
+};
+export type MeanDriver = { key: string; feature: string; mean_contrib: number };
+export type TileContext = {
+  loss_rate_pct_yr: number | null;
+  edge_share: number;
+  near_built_share: number;
+  built_density: number;
+  water_occurrence: number;
+  elevation_m: number;
+  mangrove_density: number;
+};
+
+export type TileSummary = {
+  slug: string;
+  name: string;
+  lat_bounds: [number, number];
+  lng_bounds: [number, number];
+  resolution_m: number;
+  grid_shape: [number, number];
+  pixel_area_ha: number;
+  border: string[];
+  gmw_area_ha: Record<string, number>;
+  gmw_change: GmwChange[];
+  lost_to: LostTo;
+  restoration: RestorationSummary;
+  test: ModelScore | null;
+  forecast: { mangrove_px: number; expected_loss_ha: number; zones: Record<RiskZoneName, RiskZone> };
+  high_risk_drivers: MeanDriver[];
+  context: TileContext | null;
+};
+
+export type CurveBin = { lo: number; hi: number; rate: number; share: number };
+export type CalibrationBin = { lo: number; hi: number; predicted: number; observed: number; share: number };
+export type Backtest = { period: string; expected_ha: number; observed_ha: number; ratio: number | null; roc_auc: number | null };
+
+export type BeltSummary = {
+  generated_at: string;
+  belt: string;
+  name: string;
+  state: string;
+  coast: string;
+  tiles_missing: string[];
+  resolution_m: number;
+  data_source: string;
+  label: string;
+  train_periods: string[];
+  test_period: string;
+  negative_sampling_rate: number;
+  n_train: number;
+  n_train_lost: number;
+  gmw_area_ha: Record<string, number>;
+  gmw_change: GmwChange[];
+  lost_to: LostTo;
+  restoration: RestorationSummary;
+  results: Record<string, ModelScore | null>;
+  final_model: string;
+  feature_importances: FeatureImportance[];
+  high_risk_drivers: MeanDriver[];
+  validation: {
+    temporal_holdout_auc: number | null;
+    random_kfold_auc: number;
+    spatial_block_kfold_auc: number;
+    block_km: number;
+  };
+  calibration: { bins: CalibrationBin[]; brier: number; expected_ha: number; observed_ha: number };
+  backtests: Backtest[];
+  driver_curves: Record<string, CurveBin[]>;
+  explain: { features: string[]; labels: Record<string, string>; prior_logit_shift: number };
+  forecast: {
+    from_year: number;
+    to_year: number;
+    mangrove_px: number;
+    expected_loss_ha: number;
+    range_ha: [number, number] | null;
+    thresholds: { low: number; medium: number; high: number };
+    zones: Record<RiskZoneName, RiskZone>;
+  };
+  tiles: TileSummary[];
+};
+
+export type IndexTile = {
+  slug: string; name: string;
+  lat_bounds: [number, number]; lng_bounds: [number, number];
+  grid_shape: [number, number]; area_2020_ha: number;
+};
+
+export type IndexBelt = {
+  key: string;
+  name: string;
+  state: string;
+  coast: string;
+  area_ha: Record<string, number>;
+  mean_yearly_loss_ha: number | null;
+  roc_auc: number | null;
+  loss_caught_top10pct: number | null;
+  unseen_tile_auc: number | null;
+  expected_loss_ha: number;
+  range_ha: [number, number] | null;
+  high_risk_ha: number;
+  restoration_ha: number;
+  restoration_high_ha: number;
+  top_driver: string | null;
+  sentinel_validation?: boolean;
+  tiles: IndexTile[];
+  generated_at: string;
+};
+
+export type RealIndex = {
+  generated_at: string;
+  years: number[];
+  last_year: number;
+  belts: IndexBelt[];
+  totals: {
+    area_ha: Record<string, number>;
+    expected_loss_ha: number;
+    high_risk_ha: number;
+    restoration_ha: number;
+    n_tiles: number;
+  } | null;
+};
+
+export type PixelInfo =
+  | { inside: false }
+  | {
+      inside: true;
+      tile: string; tile_name: string; belt: string; belt_name: string; forecast: string;
+      mangrove_years: number[];
+      mangrove: boolean;
+      risk?: number;
+      zone?: RiskZoneName;
+      drivers?: Driver[];
+      restoration: "medium" | "high" | null;
+    };
+
 export type ZoneReport = {
   zone: ZoneBounds;
+  tiles: { slug: string; name: string; belt: string }[];
   total_pixels: number;
   area_ha: number;
-  risk_distribution: {
-    low:    { pixels: number; pct: number };
-    medium: { pixels: number; pct: number };
-    high:   { pixels: number; pct: number };
-  };
+  risk_distribution: Record<RiskZoneName, { pixels: number; pct: number }>;
+  mean_risk: number;
+  expected_loss_ha: number;
   dominant_risk: "Low" | "Medium" | "High";
+  drivers: Driver[] | null;
+  history_ha: Record<string, number>;
+  restoration_ha: { medium: number; high: number };
   carbon_stock_tco2: number;
   annual_value_inr: number;
+  forecast: string;
+};
+
+export type PredictResult = {
+  belt: string;
+  probability: number;
+  zone: RiskZoneName;
+  base_probability: number;
+  drivers: Driver[];
+  thresholds: { low: number; medium: number; high: number };
+};
+
+export type ExamplePixel = {
+  label: string; tile_name: string; lat: number; lng: number; risk: number; features: Record<string, number>;
+};
+
+export type RestorationSite = {
+  rank: number; lat: number; lng: number;
+  lat_min: number; lat_max: number; lng_min: number; lng_max: number;
+  area_ha: number; mean_score: number; high_share: number;
+  years_mangrove: number; last_mangrove: number; dist_to_mangrove_m: number;
+  tile: string; tile_name: string; belt: string;
+};
+
+export type CarbonYear = {
+  area_ha: number; carbon_stock_tco2: number; annual_seq_tco2: number; carbon_value_inr: number; carbon_value_usd: number;
+};
+export type EconomicYear = {
+  area_ha: number; fisheries_inr: number; coastal_protection_inr: number; carbon_market_inr: number;
+  biodiversity_inr: number; total_inr: number; total_usd: number;
+};
+export type RealAnalytics = {
+  name: string;
+  years: number[];
+  carbon: Record<string, CarbonYear>;
+  economic: Record<string, EconomicYear>;
+  net_change_ha: number;
+  carbon_lost_tco2: number;
+  constants: {
+    carbon_stock_tc_per_ha: number; co2_per_tc: number; seq_rate_tco2_per_ha_yr: number;
+    carbon_price_inr_per_tco2: number; esv_inr_per_ha_yr: Record<string, number>; esv_total_inr_per_ha_yr: number;
+  };
+};
+
+export type TileStat = TileContext & {
+  slug: string; name: string; belt: string; belt_name: string; coast: string; area_ha: number;
+};
+
+export type TransferScore = { roc_auc: number; loss_caught_top10pct: number } | null;
+export type National = {
+  generated_at: string;
+  belts: { key: string; name: string }[];
+  matrix: TransferScore[][];
+  leave_one_out: Record<string, TransferScore>;
+  note: string;
+};
+
+export type OverlayName = "risk" | "restoration" | "s2loss" | `gmw_${number}` | `change_${number}_${number}`;
+
+type SkillScore = { roc_auc: number | null; loss_caught_top10pct: number | null };
+export type SentinelHorizon = {
+  label: string; n_pixels: number; n_lost: number; base_rate: number | null;
+  forecast: SkillScore; baseline_near_edge: SkillScore; baseline_near_recent_loss: SkillScore;
+};
+export type SentinelValidation = {
+  generated_at: string;
+  belt: string;
+  method: string;
+  years: number[];
+  validation: { one: SentinelHorizon; cum: SentinelHorizon };
+  observed_loss_ha_by_year: Record<string, number>;
+  tiles: { slug: string; name: string; green_2020_px: number; gmw_2020_px: number;
+           observed_loss_ha_by_year: Record<string, number>; observed_loss_ha_total: number }[];
+};
+/** Overlays also come pooled to 240 m (`_lo`) for zoomed-out views, where 30 m creeks would vanish. */
+export type OverlayFile = OverlayName | `${OverlayName}_lo`;
+
+export const real = {
+  index:     () => get<RealIndex>("/api/real/index"),
+  belt:      (belt: string) => get<BeltSummary>(`/api/real/belts/${belt}`),
+  national:  () => get<National>("/api/real/national"),
+  sentinel:  (belt: string) => get<SentinelValidation>(`/api/real/belts/${belt}/sentinel`),
+  pixel:     (lat: number, lng: number) => get<PixelInfo>(`/api/real/pixel?lat=${lat}&lng=${lng}`),
+  zoneQuery: (b: ZoneBounds) => post<ZoneReport>("/api/real/zone-query", b),
+  predict:   (belt: string, features: Record<string, number>) => post<PredictResult>("/api/real/predict", { belt, features }),
+  examples:  (belt: string) => get<{ examples: ExamplePixel[] }>(`/api/real/belts/${belt}/examples`),
+  sites:     (belt?: string, limit = 60) =>
+    get<{ sites: RestorationSite[] }>(`/api/real/sites?limit=${limit}${belt ? `&belt=${belt}` : ""}`),
+  analytics: (belt = "all") => get<RealAnalytics>(`/api/real/analytics?belt=${belt}`),
+  tileStats: () => get<{ tiles: TileStat[] }>("/api/real/tile-stats"),
+  overlayUrl: (slug: string, name: OverlayFile) => `${BASE}/api/real/tiles/${slug}/overlay/${name}.png`,
+  geotiffUrl: (slug: string) => `${BASE}/api/real/tiles/${slug}/risk.tif`,
+};
+
+// ── Demo: the original Vasai–Konkan pipeline on synthetic maps (main.py) ──────
+
+export type ModelMetrics = {
+  roc_auc: number | null;
+  avg_precision: number | null;
+  base_rate: number;
+  precision: number;
+  recall: number;
+  f1_score: number;
+  accuracy: number;
+  n_samples: number;
+  n_positive: number;
+};
+
+export type ModelInfoResponse = {
+  algorithm: string;
+  n_estimators: number;
+  max_depth: number;
+  learning_rate?: number;
+  class_balancing: string;
+  labels: string;
+  n_features: number;
+  design: string;
+  train_periods: string[];
+  test_period: string;
+  n_train: number;
+  n_train_positive: number;
+  metrics: ModelMetrics;
+  spatial_cv_auc: { folds: number[]; mean: number | null; std: number | null };
+  final_fit_periods: string[];
+  feature_importances: FeatureImportance[];
+  data_source: string;
+  generated_at: string;
+};
+
+export const demo = {
+  modelInfo: () => get<ModelInfoResponse>("/api/model-info"),
 };
 
 // ── Live tracking ────────────────────────────────────────────────────────────
@@ -134,6 +371,37 @@ export type LiveAlert = {
   confirmed_at: string | null;
   reviewed_at: string | null;
   review_note: string | null;
+  // Real-data alerts only
+  model_risk?: { tile: string; mangrove_px: number; mean_risk?: number; max_risk?: number; zone?: RiskZoneName } | null;
+  in_mapped_mangrove?: boolean;
+};
+
+export type EvidenceChip = {
+  since: string; until: string; images: number; file: string | null; url: string | null; clear_share?: number;
+};
+export type EvidenceHint = {
+  level: "info" | "warning" | "alert";
+  text: string;                                   // English
+  code?: string;                                  // for translation: hint.<code> with params
+  params?: Record<string, number>;
+};
+export type Evidence = {
+  alert_id: number;
+  chip_m: number;
+  orbit: string;
+  first_detected: string;
+  after_from: string;
+  chips: Record<"optical_before" | "optical_after" | "radar_before" | "radar_after", EvidenceChip>;
+  series: { date: string; sensor: Sensor; value: number }[];
+  hints: EvidenceHint[];
+};
+
+export type RiskCheckGroup = { n: number; mean_risk?: number; share_medium_or_high?: number; lift?: number | null };
+export type RiskCheck = {
+  tile: string;
+  background: { mean_risk: number; share: Record<RiskZoneName, number> };
+  groups: Record<"confirmed_or_verified" | "pending" | "expired" | "false_alarm", RiskCheckGroup>;
+  note: string;
 };
 
 export type LiveScene = {
@@ -183,6 +451,7 @@ export type WatchZone = ZoneBounds & {
   name: string;
   linked: boolean;
   telegram_chat_title: string | null;
+  language?: "en" | "mr" | "hi";
   notified_count: number;
   last_notified: string | null;
   last_error: string | null;
@@ -197,24 +466,31 @@ export const live = {
   pause:   () => post<LiveStatus>("/api/live/pause", {}),
   reset:   (mode?: LiveMode) => post<LiveStatus>("/api/live/reset", mode ? { mode } : {}),
   alerts:  (limit = 500) => get<{ alerts: LiveAlert[] }>(`/api/live/alerts?limit=${limit}`),
+  alert:   (id: number) => get<LiveAlert>(`/api/live/alerts/${id}`),
+  evidence: (id: number) => get<Evidence>(`/api/live/alerts/${id}/evidence`),
+  riskCheck: () => get<RiskCheck>("/api/live/risk-check"),
   scenes:  (limit = 12) => get<{ scenes: LiveScene[] }>(`/api/live/scenes?limit=${limit}`),
   review:  (id: number, verdict: "verified" | "false_alarm", note?: string) =>
     post<LiveAlert>(`/api/live/alerts/${id}/review`, { verdict, note }),
   telegram:   () => get<TelegramStatus>("/api/live/telegram"),
   zones:      () => get<{ zones: WatchZone[] }>("/api/live/zones"),
-  createZone: (name: string, b: ZoneBounds) => post<WatchZone>("/api/live/zones", { name, ...b }),
+  createZone: (name: string, b: ZoneBounds, language = "en") => post<WatchZone>("/api/live/zones", { name, language, ...b }),
+  zoneLanguage: (id: number, language: string) => post<WatchZone>(`/api/live/zones/${id}/language`, { language }),
   deleteZone: (id: number) => del<{ deleted: number }>(`/api/live/zones/${id}`),
   testZone:   (id: number) => post<{ sent: boolean }>(`/api/live/zones/${id}/test`, {}),
   streamUrl: `${BASE}/api/live/stream`,
 };
 
-export const api = {
-  coverage:      () => get<CoverageResponse>("/api/coverage"),
-  changes:       () => get<ChangesResponse>("/api/changes"),
-  riskSummary:   () => get<RiskSummaryResponse>("/api/risk-summary"),
-  features:      () => get<FeaturesResponse>("/api/features"),
-  modelInfo:     () => get<ModelInfoResponse>("/api/model-info"),
-  predict:       (body: PredictRequest) => post<PredictResponse>("/api/predict", body),
-  riskZoneQuery: (body: ZoneBounds) => post<ZoneReport>("/api/risk-zone-query", body),
-  mapImageUrl:   (type: string) => `${BASE}/api/map-image/${type}`,
+// ── Data assistant (optional; needs ANTHROPIC_API_KEY on the backend) ─────────
+
+export type AssistantTurn = { role: "user" | "assistant"; content: string };
+export type AssistantAnswer = {
+  answer: string;
+  tool_calls: { name: string; input: Record<string, unknown> }[];
+  model: string;
+};
+
+export const assistant = {
+  status: () => get<{ enabled: boolean; model: string | null; max_per_hour: number }>("/api/assistant/status"),
+  chat:   (messages: AssistantTurn[]) => post<AssistantAnswer>("/api/assistant/chat", { messages }),
 };

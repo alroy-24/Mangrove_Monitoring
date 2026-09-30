@@ -23,24 +23,18 @@ class FeatureEngineer:
         
     def compute_ndvi_trend(self, ndvi_maps, years):
         """
-        Compute NDVI trend over time
-        Trend = slope of linear regression on NDVI over years
+        NDVI change per year between the earliest and the latest of `years`.
+        Callers pass only years up to the reference year, so the trend never
+        looks into the future.
         """
-        if not ndvi_maps:
-            return np.zeros_like(list(self.classification_maps.values())[0])
-        
-        # Simple trend: difference between first and last year
-        years_sorted = sorted(years)
-        first_year_ndvi = ndvi_maps.get(years_sorted[0])
-        last_year_ndvi = ndvi_maps.get(years_sorted[-1])
-        
-        if first_year_ndvi is None or last_year_ndvi is None:
-            h, w = list(self.classification_maps.values())[0].shape
+        h, w = list(self.classification_maps.values())[0].shape
+        years_sorted = sorted(y for y in years if y in ndvi_maps)
+        if len(years_sorted) < 2:
             return np.zeros((h, w))
-        
-        trend = (last_year_ndvi - first_year_ndvi) / len(years_sorted)
-        return trend
-    
+
+        first, last = years_sorted[0], years_sorted[-1]
+        return (ndvi_maps[last] - ndvi_maps[first]) / (last - first)
+
     def distance_to_urban(self, urban_mask):
         """
         Compute distance from each pixel to nearest urban area
@@ -192,22 +186,26 @@ class FeatureEngineer:
         interior = binary_erosion(mangrove_map.astype(bool), iterations=2)
         return np.clip(mangrove_map.astype(float) - interior.astype(float), 0.0, 1.0)
 
-    def extract_features(self, ndvi_maps, ndwi_maps, loss_maps_by_period, reference_year=None):
+    def extract_features(self, ndvi_maps, ndwi_maps, reference_year=None, verbose=True):
         """
-        Extract all features for each pixel
+        Extract all features for each pixel as they were known in `reference_year`:
+        only maps from that year or earlier are used, so the features can be
+        paired with loss that happens *after* it without leaking the answer.
         Returns: pixel-level feature dataframe and feature arrays
         """
         if reference_year is None:
             reference_year = max(self.classification_maps.keys())
-        
+
+        past_years = sorted(y for y in self.classification_maps if y <= reference_year)
         ref_map = self.classification_maps[reference_year]
         h, w = ref_map.shape
-        
-        print(f"\nExtracting features (reference year: {reference_year})...")
-        
+
+        if verbose:
+            print(f"\nExtracting features (reference year: {reference_year})...")
+
         # 1. NDVI Trend
-        ndvi_trend = self.compute_ndvi_trend(ndvi_maps, list(self.classification_maps.keys()))
-        
+        ndvi_trend = self.compute_ndvi_trend(ndvi_maps, past_years)
+
         # 2. Distance to Urban
         urban_mask = self.generate_urban_mask((h, w))
         dist_urban = self.distance_to_urban(urban_mask)
@@ -216,11 +214,16 @@ class FeatureEngineer:
         coast_mask = self.generate_coastline_mask((h, w))
         dist_coast = self.distance_to_coast(coast_mask)
         
-        # 4. Previous Loss Occurrence
-        loss_count = self.previous_loss_occurrence(loss_maps_by_period)
-        
+        # 4. Previous Loss Occurrence (periods ending by the reference year)
+        loss_maps = {
+            f"{y1}-{y2}": (self.classification_maps[y1] == 1) & (self.classification_maps[y2] == 0)
+            for y1, y2 in zip(past_years, past_years[1:])
+        }
+        loss_count = self.previous_loss_occurrence(loss_maps)
+
         # 5. Salinity / Water Proximity
-        water_proximity = self.salinity_water_proximity(ndwi_maps)
+        water_proximity = self.salinity_water_proximity(
+            {y: m for y, m in ndwi_maps.items() if y <= reference_year})
         
         # 6. Current Mangrove Status
         current_mangrove = ref_map.astype(float)
@@ -262,12 +265,13 @@ class FeatureEngineer:
             'mangrove_fragmentation',
         ]
         
-        self.features_df = pd.DataFrame(feature_flat, columns=feature_names)
+        features_df = pd.DataFrame(feature_flat, columns=feature_names)
 
-        print(f"✓ Extracted {len(feature_names)} features for {len(self.features_df)} pixels")
-        print(self.features_df.describe().round(4).to_string())
-        
-        return self.features_df, feature_array
+        if verbose:
+            print(f"✓ Extracted {len(feature_names)} features for {len(features_df)} pixels")
+            print(features_df.describe().round(4).to_string())
+
+        return features_df, feature_array
     
     def save_features(self, output_path=f"{config.OUTPUT_DIR}/features.csv"):
         """Save feature dataframe"""
@@ -286,22 +290,14 @@ def run_stage2(detector):
     print("="*50)
     
     engineer = FeatureEngineer(detector.classification_maps)
-    
-    # Prepare loss maps (loss between consecutive years)
-    loss_maps = {}
-    years = sorted(detector.classification_maps.keys())
-    for i in range(len(years) - 1):
-        year1, year2 = years[i], years[i+1]
-        loss, _, _ = detector.detect_changes(year1, year2)
-        loss_maps[f"{year1}-{year2}"] = loss if loss is not None else np.zeros_like(detector.classification_maps[year1])
-    
-    # Extract features — pass real NDWI maps from Stage 1
-    features_df, feature_array = engineer.extract_features(
+
+    # Features as of the latest year: used to predict loss over the *next* period.
+    # Stage 3 builds the historical (year t -> loss by t+1) training samples itself.
+    engineer.features_df, _ = engineer.extract_features(
         ndvi_maps=detector.ndvi_maps,
         ndwi_maps=detector.ndwi_maps,
-        loss_maps_by_period=loss_maps
     )
-    
+
     engineer.save_features()
     
     return engineer

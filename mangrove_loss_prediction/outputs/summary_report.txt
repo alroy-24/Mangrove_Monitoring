@@ -24,6 +24,11 @@ STAGE 3: RISK PREDICTION MODEL
 ------------------------------------------------------------
 Model Type: XGB
 Training Status: ✓ Trained
+Labels: observed loss (mangrove in year t, gone by the next survey)
+Evaluation: train 2020-2021, 2021-2023 → test 2023-2025 (temporal hold-out)
+  ROC-AUC 0.549, average precision 0.088 (base rate 7.24%)
+  Precision 0.078, recall 0.095, F1 0.086
+  Spatial block CV AUC (training periods): 0.58
 
 Output Maps Generated:
   • Historical loss maps

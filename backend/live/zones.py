@@ -7,10 +7,10 @@ stalls satellite processing; the outcome is recorded on the zone.
 """
 
 import asyncio
-import html
 import logging
 import secrets
 
+from . import messages
 from .store import AlertStore
 from .telegram import TelegramBot, TelegramError
 
@@ -35,9 +35,17 @@ class ZoneService:
     def list(self) -> list:
         return [self._view(z) for z in self.store.list_zones()]
 
-    def create(self, name: str, lat_min: float, lat_max: float, lng_min: float, lng_max: float) -> dict:
+    def create(self, name: str, lat_min: float, lat_max: float, lng_min: float, lng_max: float,
+               language: str = "en") -> dict:
         zone = self.store.create_zone(name=name, lat_min=lat_min, lat_max=lat_max, lng_min=lng_min,
-                                      lng_max=lng_max, link_token=secrets.token_urlsafe(9))
+                                      lng_max=lng_max, link_token=secrets.token_urlsafe(9), language=language)
+        self._changed()
+        return self._view(zone)
+
+    def set_language(self, zone_id: int, language: str) -> dict:
+        if self.store.get_zone(zone_id) is None:
+            raise KeyError(zone_id)
+        zone = self.store.update_zone(zone_id, language=language)
         self._changed()
         return self._view(zone)
 
@@ -87,9 +95,7 @@ class ZoneService:
         if zone is None:
             return
         self.store.update_zone(zone["id"], telegram_chat_id=chat_id, telegram_chat_title=title, last_error=None)
-        self._send(zone["id"], chat_id,
-                   f"✅ Linked to watch zone <b>{html.escape(zone['name'])}</b>.\n"
-                   f"You'll get a message whenever mangrove loss is confirmed inside it.")
+        self._send(zone["id"], chat_id, messages.linked_message(zone))
         self._changed()
 
     # ── Notifications ────────────────────────────────────────────────────────
@@ -98,7 +104,7 @@ class ZoneService:
         for zone in self.store.zones_overlapping(alert["lat_min"], alert["lat_max"],
                                                  alert["lng_min"], alert["lng_max"]):
             if zone["telegram_chat_id"] is not None:
-                self._send(zone["id"], zone["telegram_chat_id"], self._alert_message(zone, alert))
+                self._send(zone["id"], zone["telegram_chat_id"], messages.alert_message(zone, alert))
 
     def send_test(self, zone_id: int):
         zone = self.store.get_zone(zone_id)
@@ -106,23 +112,7 @@ class ZoneService:
             raise KeyError(zone_id)
         if zone["telegram_chat_id"] is None:
             raise ValueError("Zone is not linked to a Telegram chat yet")
-        self._send(zone["id"], zone["telegram_chat_id"],
-                   f"🔔 Test message for watch zone <b>{html.escape(zone['name'])}</b>. Notifications are working.")
-
-    @staticmethod
-    def _alert_message(zone: dict, a: dict) -> str:
-        simulated = a["source"] == "simulation"
-        maps = f"https://www.google.com/maps?q={a['lat']},{a['lng']}"
-        area = f"{a['area_ha']:.2f}" if a["area_ha"] < 10 else f"{a['area_ha']:,.0f}"
-        return (
-            (f"🧪 <b>[SIMULATED DATA]</b>\n" if simulated else "")
-            + f"🌿 <b>Mangrove loss confirmed</b> in <b>{html.escape(zone['name'])}</b>\n\n"
-            f"Alert #{a['id']} · ~{area} ha · {round(a['confidence'] * 100)}% confidence\n"
-            f"First detected {a['first_detected']} ({a['detected_by']})\n"
-            f"Confirmed {a['confirmed_at']} ({a['confirmed_by']})\n"
-            f"📍 <a href=\"{maps}\">{a['lat']:.4f}°N, {a['lng']:.4f}°E</a>\n\n"
-            f"Please verify in the field and mark it on the Live page."
-        )
+        self._send(zone["id"], zone["telegram_chat_id"], messages.test_message(zone))
 
     def _send(self, zone_id: int, chat_id: int, text: str):
         """Fire-and-forget. Must be called from the event loop (all callers are)."""
