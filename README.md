@@ -43,18 +43,20 @@ Full tables: [`docs/paper/results.md`](docs/paper/results.md) (generated from th
 | Belt | Mangrove 2020 | AUC, held-out year | AUC, unseen regions | Loss in riskiest 10% | Sentinel-2 forward test (1 yr) | Forecast 2020→21 |
 |---|---|---|---|---|---|---|
 | Konkan coast | 26,800 ha | 0.897 | 0.890 | 64% | 0.74 | 327 ha (114–457) |
-| Gulf of Kachchh | 31,689 ha | 0.899 | 0.885 | 58% | 0.73 | 1,027 ha (449–1,559) |
+| Gulf of Kachchh | 31,689 ha | 0.899 | 0.885 | 58% | 0.84 | 1,027 ha (449–1,559) |
 | Sundarbans | 210,951 ha | 0.957 | 0.954 | 89% | 0.82 | 1,849 ha (778–3,074) |
-| Godavari–Krishna | 34,048 ha | 0.943 | 0.934 | 80% | 0.79 | 461 ha (229–992) |
-| Bhitarkanika–Mahanadi | 17,727 ha | 0.843 | 0.757 | 56% | 0.72 | 359 ha (84–1,552) |
-| Andaman Islands | 56,027 ha | 0.954 | 0.948 | 87% | 0.88* | 395 ha (112–1,011) |
+| Godavari–Krishna | 34,048 ha | 0.943 | 0.934 | 80% | 0.81 | 461 ha (229–992) |
+| Bhitarkanika–Mahanadi | 17,727 ha | 0.843 | 0.757 | 56% | 0.67 | 359 ha (84–1,552) |
+| Andaman Islands | 56,027 ha | 0.954 | 0.948 | 87% | 0.92* | 395 ha (112–1,011) |
 
 - Random cross-validation overstates skill by up to **+0.12 AUC**; a model trained on the other five
   belts stays within **0.05 AUC** of each belt's own model.
 - A U-Net with ~2 km of spatial context matches XGBoost (within 0.025 AUC); XGBoost stays the
   forecaster because every pixel's risk is explained with TreeSHAP.
 - The forward test uses loss seen by Sentinel-2 in 2021–22, a different sensor from the training
-  maps; its misses are mostly large planned clearings. *Andaman: only 5 lost pixels, indicative.
+  maps, scored on all 25 regions; it beats a simple edge-distance rule in 4 of 6 belts (not Sundarbans or
+  Bhitarkanika, where edge erosion is most of the loss). Its misses are mostly large planned clearings.
+  *Andaman: only 31 lost pixels, indicative.
 - Through the 2026 monsoon no optical pass over Mumbai was usable for three months; radar raised
   every alert.
 <!-- /KEY-RESULTS -->
