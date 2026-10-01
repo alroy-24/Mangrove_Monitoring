@@ -57,6 +57,12 @@ Full tables: [`docs/paper/results.md`](docs/paper/results.md) (generated from th
   maps, scored on all 25 regions; it beats a simple edge-distance rule in 4 of 6 belts (not Sundarbans or
   Bhitarkanika, where edge erosion is most of the loss). Its misses are mostly large planned clearings.
   *Andaman: only 31 lost pixels, indicative.
+- **Drift check to 2026** (`python -m historical.drift`): the 2020 forecast ages slowly. One-year → five-year
+  AUC is 0.82 → 0.72 in the Sundarbans and 0.83 → 0.68 in Kachchh, and stays level in Godavari–Krishna (0.81 → 0.76)
+  and the Andamans (0.92 → 0.88). Konkan's 2025 loss, mostly large planned clearings, is at chance (0.51) for the
+  forecast and the edge rule alike. Satellite greenness of 2020 mangrove is unchanged through 2026 (±5 points), so
+  loss stays local. One input, *years as mangrove*, is out of its training range by construction (10 earlier maps
+  in 2020, at most 7 in training).
 - Through the 2026 monsoon no optical pass over Mumbai was usable for three months; radar raised
   every alert.
 <!-- /KEY-RESULTS -->

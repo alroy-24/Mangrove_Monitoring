@@ -29,7 +29,7 @@ from sklearn.metrics import roc_auc_score
 
 import regions
 from . import outputs
-from .gmw import load_gmw, region_grid
+from .gmw import region_grid
 from .model import OUT_DIR
 from .store import TileStore
 
@@ -70,27 +70,33 @@ def _top10(y, s):
     return round(float(y[order[: len(s) // 10]].sum() / y.sum()), 3)
 
 
-def score_tile(tile: dict) -> dict:
-    """Observed loss after 2020 on one tile, the forecast's skill at predicting it, and the overlay."""
+def observed_loss(tile: dict) -> dict:
+    """Per GMW-2020 mangrove pixel of the tile's forecast: Sentinel-2 NDVI by year, which pixels were green
+    in 2020 (ok), which years had a clear view (seen), and the first year each was seen lost (0 = never)."""
     store = TileStore(tile)
-    grid = region_grid(tile)
     out = OUT_DIR / "tiles" / tile["slug"]
-    ndvi = {y: store.get(f"s2ndvi_{y}") for y in S2_YEARS}
-    mg = load_gmw(tile)[BASE_YEAR] == 1
     idx = np.load(out / "px_idx.npy")
-    risk = np.load(out / "px_risk.npy").astype(np.float32)
-    X = np.load(out / "px_X.npy").astype(np.float32)
+    ndvi = {y: store.get(f"s2ndvi_{y}").ravel()[idx] for y in S2_YEARS}
 
-    base = ndvi[BASE_YEAR].ravel()[idx]
-    ok = base >= GREEN_NDVI                                    # green in 2020: map and imagery agree
-    low = {y: (ndvi[y].ravel()[idx] < BARE_NDVI) for y in S2_YEARS}
-    seen = {y: ~np.isnan(ndvi[y].ravel()[idx]) for y in S2_YEARS}
+    ok = ndvi[BASE_YEAR] >= GREEN_NDVI                         # green in 2020: map and imagery agree
+    low = {y: ndvi[y] < BARE_NDVI for y in S2_YEARS}
+    seen = {y: ~np.isnan(ndvi[y]) for y in S2_YEARS}
 
     first_lost = np.zeros(len(idx), np.int16)
     for y in range(BASE_YEAR + 1, S2_YEARS[-1]):
         new = (first_lost == 0) & low[y] & low[y + 1]
         first_lost[new] = y
     first_lost[~ok] = 0
+    return {"idx": idx, "ndvi": ndvi, "ok": ok, "seen": seen, "first_lost": first_lost,
+            "risk": np.load(out / "px_risk.npy").astype(np.float32), "X": np.load(out / "px_X.npy").astype(np.float32)}
+
+
+def score_tile(tile: dict) -> dict:
+    """Observed loss after 2020 on one tile, the forecast's skill at predicting it, and the overlay."""
+    grid = region_grid(tile)
+    out = OUT_DIR / "tiles" / tile["slug"]
+    o = observed_loss(tile)
+    idx, ok, seen, first_lost, risk, X = o["idx"], o["ok"], o["seen"], o["first_lost"], o["risk"], o["X"]
 
     px_ha = grid.pixel_area_ha(grid.h / 2)
     by_year = {str(y): round(float(((first_lost == y) & ok).sum() * px_ha), 1) for y in range(BASE_YEAR + 1, S2_YEARS[-1])}

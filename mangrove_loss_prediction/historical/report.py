@@ -140,6 +140,27 @@ def main():
 
     lines += live_monsoon_table()
 
+    drift = [(b, _load(OUT_DIR / "belts" / b["key"] / "drift.json")) for b, _ in belts]
+    drift = [(b, d) for b, d in drift if d]
+    if drift:
+        years = [r["year"] for r in drift[0][1]["skill_by_year"]]
+        lines += ["## Table 10. Is the 2020 forecast still fit in 2026? (`python -m historical.drift`)", "",
+                  "Input drift = PSI of the 2020 forecast inputs against the training years (> 0.25 large, "
+                  "0.1–0.25 moderate). Skill = forecast AUC (edge rule in brackets) on loss Sentinel-2 first saw "
+                  "that year. Green = share of GMW 2020 mangrove with dry-season NDVI ≥ 0.3.", "",
+                  "| Belt | Features with large / moderate shift (2020) | Largest shifts besides years-as-mangrove | "
+                  + " | ".join(f"Skill {y}" for y in years) + " | Green 2020 → 2026 |",
+                  "|---|---|---|" + "---|" * len(years) + "---|"]
+        for b, d in drift:
+            f = d["input_drift"]
+            others = ", ".join(f"{r['feature']} {r['psi_2020']:.2f}" for r in f["features"]
+                               if r["key"] != "years_mangrove" and r["psi_2020"] >= 0.1) or "none ≥ 0.1"
+            green = {r["year"]: r["share_green"] for r in d["landscape"]}
+            lines.append(f"| {b['name']} | {f['n_large']} / {f['n_moderate']} | {others} | "
+                         + " | ".join(f"{_f(r['forecast_auc'], 2)} ({_f(r['edge_rule_auc'], 2)})" for r in d["skill_by_year"])
+                         + f" | {_pct(green[min(green)])} → {_pct(green[max(green)])} |")
+        lines.append("")
+
     DOC.parent.mkdir(parents=True, exist_ok=True)
     DOC.write_text("\n".join(lines), encoding="utf-8")
     print(f"Wrote {DOC}")

@@ -134,3 +134,33 @@ def test_zone_language_migration(tmp_path):
     con.close()
     store = AlertStore(db)
     assert store.list_zones()[0]["language"] == "en"
+
+
+# ── Drift ────────────────────────────────────────────────────────────────────
+
+def test_psi_is_zero_for_same_distribution_and_large_for_a_shift():
+    from historical import drift
+    rng = np.random.default_rng(0)
+    ref = rng.normal(size=50_000)
+    w = np.ones_like(ref)
+    assert drift.psi(ref, w, rng.normal(size=50_000)) < 0.01
+    assert drift.band(drift.psi(ref, w, rng.normal(0.4, 1, 50_000))) == "moderate"
+    assert drift.band(drift.psi(ref, w, rng.normal(1.5, 1, 50_000))) == "large"
+
+
+def test_psi_undoes_sampling_weights():
+    """Stable pixels are subsampled for training; weighting them back must recover the population."""
+    from historical import drift
+    rng = np.random.default_rng(1)
+    pop = np.concatenate([rng.normal(0, 1, 90_000), rng.normal(3, 1, 10_000)])   # 90% stable, 10% lost
+    keep = np.concatenate([rng.random(90_000) < 0.1, np.ones(10_000, bool)])      # keep 10% of stable
+    w = np.where(np.arange(len(pop)) < 90_000, 10.0, 1.0)[keep]
+    assert drift.psi(pop[keep], w, pop) < 0.01
+    assert drift.psi(pop[keep], np.ones(keep.sum()), pop) > 0.25
+
+
+def test_psi_handles_ties_without_empty_bins():
+    from historical import drift
+    ref = np.r_[np.zeros(8_000), np.linspace(0, 1, 2_000)]      # mostly zeros, like loss density
+    assert len(drift.bin_edges(ref, np.ones_like(ref))) < 9
+    assert np.isfinite(drift.psi(ref, np.ones_like(ref), ref[::-1]))
