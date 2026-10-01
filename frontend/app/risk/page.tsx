@@ -7,7 +7,7 @@ import BeltSelect from "@/components/belt-select";
 import DriverBars from "@/components/driver-bars";
 import RealMap from "@/components/real-map";
 import { real } from "@/lib/api";
-import type { MeanDriver } from "@/lib/api";
+import type { DriftCheck, MeanDriver } from "@/lib/api";
 import { beltTiles, resolveBelt, unionBounds, useBelt } from "@/lib/belts";
 import { useApi, fmtHa } from "@/lib/use-api";
 
@@ -19,6 +19,7 @@ export default function RiskPage() {
   const [belt, setBelt] = useBelt();
   const beltKey = resolveBelt(index?.belts, belt);
   const { data: s } = useApi(() => real.belt(beltKey), [beltKey]);
+  const { data: drift } = useApi(() => real.drift(beltKey).catch(() => null), [beltKey]);
   const tiles = useMemo(() => (index ? beltTiles(index.belts, beltKey) : []), [index, beltKey]);
   const focus = useMemo(() => unionBounds(tiles), [tiles]);
 
@@ -37,7 +38,9 @@ export default function RiskPage() {
         </h1>
         <p className="text-muted text-sm mt-1 max-w-3xl">
           The chance that each 30 m mangrove pixel is lost within a year and stays lost, from the belt&apos;s model
-          trained on Global Mangrove Watch change. Classes: low &lt; 1% a year, medium 1–5%, high ≥ 5%.
+          trained on Global Mangrove Watch change{f && f.from_year > (index?.gmw_last_year ?? 2020)
+            ? `, applied to the ${f.from_year} map (GMW ${index?.gmw_last_year ?? 2020} minus the loss Sentinel-2 has seen since)`
+            : ""}. Classes: low &lt; 1% a year, medium 1–5%, high ≥ 5%.
         </p>
       </div>
 
@@ -46,13 +49,16 @@ export default function RiskPage() {
       {s && f && (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <Tile label="Expected loss" value={fmtHa(f.expected_loss_ha)}
-                  sub={f.range_ha ? `backtest range ${fmtHa(f.range_ha[0])}–${fmtHa(f.range_ha[1])}` : ""} tone="text-danger" />
+            <Tile label="Expected loss (GMW definition)" value={fmtHa(f.expected_loss_ha)}
+                  sub={f.range_ha ? `backtest range ${fmtHa(f.range_ha[0])}–${fmtHa(f.range_ha[1])}; an upper estimate` : "an upper estimate"}
+                  tone="text-danger" />
             <Tile label="High risk" value={fmtHa(f.zones.high.area_ha)} sub={`${f.zones.high.pct.toFixed(1)}% of mangrove`} tone="text-danger" />
             <Tile label="Medium risk" value={fmtHa(f.zones.medium.area_ha)} sub={`${f.zones.medium.pct.toFixed(1)}% of mangrove`} tone="text-warning" />
             <Tile label="Model skill" value={auc ? `AUC ${auc.roc_auc.toFixed(2)}` : "–"}
                   sub={auc ? `${Math.round(auc.loss_caught_top10pct * 100)}% of ${s.test_period} loss in the riskiest 10%` : ""} />
           </div>
+
+          {drift?.refresh && drift.refresh.length > 0 && <TrustCard drift={drift} />}
 
           <div className="card">
             <p className="label mb-2">Mangrove by risk class ({fmtHa(f.zones.low.area_ha + f.zones.medium.area_ha + f.zones.high.area_ha)})</p>
@@ -128,6 +134,31 @@ function Tile({ label, value, sub, tone = "text-foreground" }: { label: string; 
       <p className="label mb-1">{label}</p>
       <p className={`text-2xl font-bold ${tone}`}>{value}</p>
       {sub && <p className="text-xs text-muted mt-1">{sub}</p>}
+    </div>
+  );
+}
+
+/** Re-made forecasts (inputs refreshed with Sentinel-2) vs the ageing 2020 forecast, scored on next-year Sentinel-2 loss. */
+function TrustCard({ drift }: { drift: DriftCheck }) {
+  const r = drift.refresh ?? [];
+  const range = (xs: (number | null)[]) => {
+    const v = xs.filter((x): x is number => x != null);
+    return v.length ? `${Math.min(...v).toFixed(2)}–${Math.max(...v).toFixed(2)}` : "–";
+  };
+  const mean = (k: "refreshed_expected_ha" | "observed_ha") => r.reduce((a, x) => a + (x[k] ?? 0), 0) / r.length;
+  const shifted = (drift.current_inputs?.features ?? []).filter((x) => x.status_2020 === "large").map((x) => x.feature);
+  return (
+    <div className="card">
+      <h3 className="section-title mb-1">How far to trust this forecast</h3>
+      <p className="text-sm text-muted">
+        Backtest: forecasts re-made the same way in {r[0].made_in}–{r[r.length - 1].made_in} ranked the next year&apos;s
+        Sentinel-2-observed loss at <b className="text-foreground">ROC-AUC {range(r.map((x) => x.refreshed_auc))}</b>, against{" "}
+        {range(r.map((x) => x.forecast_2020_auc))} for the 2020 forecast left unrefreshed. So the map&apos;s ranking
+        of where loss comes next holds up. The hectares are looser: those forecasts expected {fmtHa(mean("refreshed_expected_ha"))} a
+        year where Sentinel-2 saw {fmtHa(mean("observed_ha"))} of complete clearing (the model counts loss the way GMW
+        does, including thinning and edge change).
+        {shifted.length > 0 && ` Inputs outside the training range: ${shifted.join(", ").toLowerCase()} (Sentinel-2 loss is sparser than GMW's).`}
+      </p>
     </div>
   );
 }

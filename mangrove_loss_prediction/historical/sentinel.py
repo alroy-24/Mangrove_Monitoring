@@ -29,7 +29,7 @@ from sklearn.metrics import roc_auc_score
 
 import regions
 from . import outputs
-from .gmw import region_grid
+from .gmw import load_gmw, region_grid
 from .model import OUT_DIR
 from .store import TileStore
 
@@ -71,24 +71,16 @@ def _top10(y, s):
 
 
 def observed_loss(tile: dict) -> dict:
-    """Per GMW-2020 mangrove pixel of the tile's forecast: Sentinel-2 NDVI by year, which pixels were green
-    in 2020 (ok), which years had a clear view (seen), and the first year each was seen lost (0 = never)."""
-    store = TileStore(tile)
+    """Per GMW-2020 mangrove pixel: Sentinel-2 NDVI by year, which pixels were green in 2020 (ok),
+    which years had a clear view (seen), the first year each was seen lost (0 = never), and the
+    2020 forecast's risk and inputs for the same pixels."""
+    from .recent import s2_loss
     out = OUT_DIR / "tiles" / tile["slug"]
-    idx = np.load(out / "px_idx.npy")
-    ndvi = {y: store.get(f"s2ndvi_{y}").ravel()[idx] for y in S2_YEARS}
-
-    ok = ndvi[BASE_YEAR] >= GREEN_NDVI                         # green in 2020: map and imagery agree
-    low = {y: ndvi[y] < BARE_NDVI for y in S2_YEARS}
-    seen = {y: ~np.isnan(ndvi[y]) for y in S2_YEARS}
-
-    first_lost = np.zeros(len(idx), np.int16)
-    for y in range(BASE_YEAR + 1, S2_YEARS[-1]):
-        new = (first_lost == 0) & low[y] & low[y + 1]
-        first_lost[new] = y
-    first_lost[~ok] = 0
-    return {"idx": idx, "ndvi": ndvi, "ok": ok, "seen": seen, "first_lost": first_lost,
-            "risk": np.load(out / "px_risk.npy").astype(np.float32), "X": np.load(out / "px_X.npy").astype(np.float32)}
+    o = s2_loss(tile, load_gmw(tile)[BASE_YEAR])
+    assert np.array_equal(o["idx"], np.load(out / "px_idx_2020.npy")), f"{tile['slug']}: re-run historical.run"
+    o["risk"] = np.load(out / "px_risk_2020.npy").astype(np.float32)
+    o["X"] = np.load(out / "px_X_2020.npy").astype(np.float32)
+    return o
 
 
 def score_tile(tile: dict) -> dict:
@@ -125,7 +117,7 @@ def score_tile(tile: dict) -> dict:
 
 def score_belt(belt_key: str, log=print) -> dict:
     tiles = [t for t in regions.belt_tiles(belt_key)
-             if TileStore(t).has(f"s2ndvi_{S2_YEARS[-1]}") and (OUT_DIR / "tiles" / t["slug"] / "px_idx.npy").exists()]
+             if TileStore(t).has(f"s2ndvi_{S2_YEARS[-1]}") and (OUT_DIR / "tiles" / t["slug"] / "px_idx_2020.npy").exists()]
     if not tiles:
         log(f"{belt_key}: no Sentinel-2 composites / forecasts, skipped")
         return None

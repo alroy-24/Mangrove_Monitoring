@@ -44,8 +44,6 @@ def _channels(year: int, maps: dict, layers, res_m: float) -> np.ndarray:
         v = f[name]
         if name.endswith("_m") and name != "elevation_m":
             v = np.log1p(v) / np.log1p(10_000.0)
-        elif name == "years_mangrove":
-            v = v / 10.0
         elif name == "elevation_m":
             v = np.clip(v, -10, 60) / 60.0
         ch.append(v.astype(np.float16))

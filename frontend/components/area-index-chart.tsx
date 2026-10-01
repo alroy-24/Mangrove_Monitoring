@@ -8,8 +8,9 @@ import { fmtHa } from "@/lib/use-api";
 /**
  * Mangrove area per belt, indexed to the first GMW year (= 100) so belts of very
  * different size share one axis. Absolute hectares are in the tooltip and the table.
+ * Years after `gmwLast` are GMW 2020 minus Sentinel-2-observed loss (marked by a divider).
  */
-export default function AreaIndexChart({ belts, years }: { belts: IndexBelt[]; years: number[] }) {
+export default function AreaIndexChart({ belts, years, gmwLast }: { belts: IndexBelt[]; years: number[]; gmwLast?: number }) {
   const base = String(years[0]);
   const data = years.map((y) => {
     const row: Record<string, number | string> = { year: String(y) };
@@ -24,6 +25,10 @@ export default function AreaIndexChart({ belts, years }: { belts: IndexBelt[]; y
         <XAxis dataKey="year" tick={{ fontSize: 12, fill: "#64748B" }} axisLine={{ stroke: "#E2E8F0" }} tickLine={false} />
         <YAxis domain={["auto", "auto"]} tick={{ fontSize: 12, fill: "#64748B" }} axisLine={false} tickLine={false} width={40} />
         <ReferenceLine y={100} stroke="#CBD5E1" />
+        {gmwLast != null && years[years.length - 1] > gmwLast && (
+          <ReferenceLine x={String(gmwLast)} stroke="#94A3B8" strokeDasharray="4 4"
+                         label={{ value: "Sentinel-2 →", position: "insideTopRight", fontSize: 11, fill: "#64748B" }} />
+        )}
         <Tooltip
           contentStyle={{ border: "1px solid #E2E8F0", borderRadius: 8, fontSize: 12 }}
           formatter={(v, key, item) => {

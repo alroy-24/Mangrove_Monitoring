@@ -2,12 +2,13 @@
 Per-pixel features for "will this mangrove pixel be lost next year?", all on
 a tile's 30 m grid and all known at year t (nothing from the future).
 
-From the GMW history (up to t):
+From the mangrove maps up to t (GMW v3 to 2020, then GMW 2020 updated with Sentinel-2 loss, recent.py):
   dist_recent_loss_m   distance to the nearest pixel lost in the previous map interval
   recent_loss_density  share of mangrove within ~300 m lost in the previous interval
   dist_edge_m          distance to the nearest non-mangrove pixel (edge exposure)
   mangrove_density     share of the ~300 m neighbourhood that is mangrove
-  years_mangrove       how many earlier GMW maps had this pixel as mangrove (stability)
+  mangrove_persistence share of the earlier maps that had this pixel as mangrove (stability, 0-1;
+                       a share, not a count, so it means the same whatever the number of earlier maps)
 
 From Earth Engine layers:
   dist_built_m         distance to built-up land in the latest GHSL epoch <= t
@@ -29,15 +30,17 @@ GHSL_EPOCHS   = [1995, 2000, 2005, 2010, 2015, 2020]
 GHSL_BUILT    = "JRC/GHSL/P2023A/GHS_BUILT_S"
 GSW_YEARLY    = "JRC/GSW1_4/YearlyHistory"     # 1984-2021, waterClass 0 nodata / 1 land / 2-3 water
 WATER_YEARS   = 10
-# Years t that features are ever built for (training, test and forecast)
-FEATURE_YEARS = [2007, 2008, 2009, 2015, 2016, 2017, 2018, 2020]
+# Years t that features are ever built for (training, test, the 2020 forecast, the Sentinel-2-refreshed
+# backtests 2021-2024 and the current forecast 2026). JRC yearly water ends in 2021, so the later years'
+# water history covers the observed years of their 10-year window.
+FEATURE_YEARS = [2007, 2008, 2009, 2015, 2016, 2017, 2018, 2020, 2021, 2022, 2023, 2024, 2026]
 DEM           = "NASA/NASADEM_HGT/001"
 BUILT_SHARE   = 0.20          # a 100 m GHSL cell counts as built-up at >= 20% built surface
 PERMANENT_WATER = 0.75        # water in >= 75% of the observed years
 
 FEATURES = [
     "dist_recent_loss_m", "recent_loss_density", "dist_edge_m", "mangrove_density",
-    "years_mangrove", "dist_built_m", "built_density", "dist_water_m",
+    "mangrove_persistence", "dist_built_m", "built_density", "dist_water_m",
     "water_occurrence", "elevation_m",
 ]
 
@@ -46,7 +49,7 @@ FEATURE_LABELS = {
     "recent_loss_density": "Recent loss nearby",
     "dist_edge_m":         "Distance to mangrove edge",
     "mangrove_density":    "Mangrove density (300 m)",
-    "years_mangrove":      "Years as mangrove",
+    "mangrove_persistence": "Mangrove in earlier maps (share)",
     "dist_built_m":        "Distance to built-up",
     "built_density":       "Built-up density (1 km)",
     "dist_water_m":        "Distance to permanent water",
@@ -97,11 +100,14 @@ def load_layers(tile: dict) -> LazyLayers:
     return LazyLayers(store, LAYER_NAMES)
 
 
+MAX_DIST_M = 10_000.0   # "farther than 10 km" (or none in the tile) all read the same; keeps float16 finite
+
+
 def _dist_m(target: np.ndarray, res_m: float) -> np.ndarray:
-    """Distance (m) from every pixel to the nearest True pixel of `target`."""
+    """Distance (m) from every pixel to the nearest True pixel of `target`, capped at MAX_DIST_M."""
     if not target.any():
-        return np.full(target.shape, 10_000.0, dtype=np.float32)
-    return (distance_transform_edt(~target) * res_m).astype(np.float32)
+        return np.full(target.shape, MAX_DIST_M, dtype=np.float32)
+    return np.minimum(distance_transform_edt(~target) * res_m, MAX_DIST_M).astype(np.float32)
 
 
 def features_at(year: int, maps: dict, layers: dict, res_m: float) -> dict:
@@ -131,8 +137,8 @@ def features_at(year: int, maps: dict, layers: dict, res_m: float) -> dict:
                                  .astype(np.float32),
         "dist_edge_m":         _dist_m(~now, res_m),
         "mangrove_density":    uniform_filter(now.astype(np.float32), win300),
-        "years_mangrove":      sum(maps[y].astype(np.float32) for y in past[:-1]) if len(past) > 1
-                               else np.zeros(now.shape, np.float32),
+        "mangrove_persistence": (sum(maps[y].astype(np.float32) for y in past[:-1]) / (len(past) - 1)
+                                 if len(past) > 1 else np.zeros(now.shape, np.float32)),
         "dist_built_m":        _dist_m(built >= BUILT_SHARE, res_m),
         "built_density":       uniform_filter(built, win1k),
         "dist_water_m":        _dist_m(water >= PERMANENT_WATER, res_m),

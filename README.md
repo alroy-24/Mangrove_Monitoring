@@ -3,7 +3,8 @@
 # Mangrove Monitor
 ### Forecasting, explaining and catching mangrove loss along India's coasts
 
-**Global Mangrove Watch history at 30 m for India's six main mangrove belts, a loss-risk
+**Global Mangrove Watch history at 30 m for India's six main mangrove belts, updated to 2026 with
+Sentinel-2, a 2026→27 loss-risk
 forecast for every mangrove pixel with the reasons behind it, restoration sites, and
 near-real-time Sentinel-1/2 alerts with evidence imagery and Telegram notifications.**
 
@@ -40,29 +41,37 @@ year *t*, and the headline test is a future year (2018→19) the models never sa
 Full tables: [`docs/paper/results.md`](docs/paper/results.md) (generated from the pipeline).
 
 <!-- KEY-RESULTS -->
-| Belt | Mangrove 2020 | AUC, held-out year | AUC, unseen regions | Loss in riskiest 10% | Sentinel-2 forward test (1 yr) | Forecast 2020→21 |
-|---|---|---|---|---|---|---|
-| Konkan coast | 26,800 ha | 0.897 | 0.890 | 64% | 0.74 | 327 ha (114–457) |
-| Gulf of Kachchh | 31,689 ha | 0.899 | 0.885 | 58% | 0.84 | 1,027 ha (449–1,559) |
-| Sundarbans | 210,951 ha | 0.957 | 0.954 | 89% | 0.82 | 1,849 ha (778–3,074) |
-| Godavari–Krishna | 34,048 ha | 0.943 | 0.934 | 80% | 0.81 | 461 ha (229–992) |
-| Bhitarkanika–Mahanadi | 17,727 ha | 0.843 | 0.757 | 56% | 0.67 | 359 ha (84–1,552) |
-| Andaman Islands | 56,027 ha | 0.954 | 0.948 | 87% | 0.92* | 395 ha (112–1,011) |
+The timeline runs **1996–2026**: GMW v3 maps to 2020, then GMW 2020 minus the loss Sentinel-2 has seen since
+(complete canopy removal in two dry seasons running; 2026 provisional; gains after 2020 are not mapped).
+
+| Belt | Mangrove 2020 | Mangrove 2026 | AUC, held-out year | AUC, unseen regions | Loss in riskiest 10% | Sentinel-2 forward test (1 yr) | Refreshed backtests 2022–25 (vs 2020 forecast) | Forecast 2026→27 |
+|---|---|---|---|---|---|---|---|---|
+| Konkan coast | 26,800 ha | 26,557 ha | 0.910 | 0.903 | 69% | 0.74 | 0.57–0.87 (0.52–0.75) | 129 ha (60–197) |
+| Gulf of Kachchh | 31,689 ha | 31,405 ha | 0.904 | 0.896 | 60% | 0.80 | 0.86–0.91 (0.68–0.76) | 366 ha (276–462) |
+| Sundarbans | 210,951 ha | 209,847 ha | 0.957 | 0.956 | 89% | 0.84 | 0.92–0.96 (0.76–0.83) | 1,194 ha (595–1,758) |
+| Godavari–Krishna | 34,048 ha | 33,478 ha | 0.943 | 0.937 | 80% | 0.81 | 0.89–0.95 (0.77–0.78) | 377 ha (238–588) |
+| Bhitarkanika–Mahanadi | 17,727 ha | 17,533 ha | 0.850 | 0.756 | 55% | 0.73 | 0.87–0.97 (0.79–0.81) | 160 ha (45–729) |
+| Andaman Islands | 56,027 ha | 55,987 ha | 0.958 | 0.956 | 90% | 0.93* | 0.88–0.96 (0.86–0.93) | 409 ha (142–720) |
 
 - Random cross-validation overstates skill by up to **+0.12 AUC**; a model trained on the other five
   belts stays within **0.05 AUC** of each belt's own model.
 - A U-Net with ~2 km of spatial context matches XGBoost (within 0.025 AUC); XGBoost stays the
-  forecaster because every pixel's risk is explained with TreeSHAP.
+  forecaster because every pixel's risk is explained with TreeSHAP. (U-Net numbers are from the run before the
+  2026-10-01 feature fix below.)
 - The forward test uses loss seen by Sentinel-2 in 2021–22, a different sensor from the training
   maps, scored on all 25 regions; it beats a simple edge-distance rule in 4 of 6 belts (not Sundarbans or
   Bhitarkanika, where edge erosion is most of the loss). Its misses are mostly large planned clearings.
   *Andaman: only 31 lost pixels, indicative.
-- **Drift check to 2026** (`python -m historical.drift`): the 2020 forecast ages slowly. One-year → five-year
-  AUC is 0.82 → 0.72 in the Sundarbans and 0.83 → 0.68 in Kachchh, and stays level in Godavari–Krishna (0.81 → 0.76)
-  and the Andamans (0.92 → 0.88). Konkan's 2025 loss, mostly large planned clearings, is at chance (0.51) for the
-  forecast and the edge rule alike. Satellite greenness of 2020 mangrove is unchanged through 2026 (±5 points), so
-  loss stays local. One input, *years as mangrove*, is out of its training range by construction (10 earlier maps
-  in 2020, at most 7 in training).
+- **Drift check to 2026** (`python -m historical.drift`): the 2020 forecast ages slowly (Sundarbans 0.84 → 0.76,
+  Kachchh 0.80 → 0.68 from one to five years out; level in Godavari–Krishna and the Andamans; Konkan's 2025 loss,
+  mostly planned clearings, is near chance for the forecast and the edge rule alike).
+- **Refreshing wins the skill back:** the same model re-run each year on GMW 2020 minus the Sentinel-2 loss known
+  by then ranks the next year's loss better than the ageing 2020 forecast in every belt and year. The 2026→27
+  forecast is made the same way. Its hectares count loss as GMW does (including thinning and edge change); Sentinel-2
+  sees only complete clearing, a quarter to a half of that in five belts (far less in the Andamans), so read the hectares as an upper
+  estimate and the map as the ranking that was validated.
+- The *years as mangrove* input was out of its training range by construction; it is now a share of earlier maps
+  (0–1), which also raised held-out AUC slightly in four belts.
 - Through the 2026 monsoon no optical pass over Mumbai was usable for three months; radar raised
   every alert.
 <!-- /KEY-RESULTS -->
@@ -167,8 +176,10 @@ Interactive docs at `http://localhost:8002/docs`.
 
 ## Honest limitations
 
-- GMW v3 ends in 2020; the forecast is for 2020→21 and is checked against Sentinel-2 afterwards.
-  The level of loss varies about ±2× between years, so the useful output is the ranking.
+- GMW v3 ends in 2020. 2021–2026 are GMW 2020 minus Sentinel-2-observed loss: only complete clearing is caught,
+  gains are not mapped (so post-2020 area can only fall), and 2026 rests on one dry season. The 2020→21 forecast is
+  kept and checked against Sentinel-2; the current forecast is 2026→27. The level of loss varies about ±2× between
+  years, so the useful output is the ranking.
 - GMW's own mapping errors become label noise; GHSL (100 m) misses small encroachments.
 - Carbon and ₹ values use literature constants per hectare; areas are measured.
 - Country borders follow LSIB approximately; small patches outside the 25 boxes are not covered.

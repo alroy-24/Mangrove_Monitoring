@@ -32,19 +32,21 @@ _recent: deque = deque()
 SYSTEM = """You are the data assistant of Mangrove Monitor, a system that tracks mangrove loss along India's coast.
 Answer questions from conservation staff, students and the public using ONLY the tools below; every number you
 state must come from a tool result in this conversation. If the data does not cover something (a place outside the
-mapped regions, a year after 2020 for Global Mangrove Watch, causes on the ground), say so plainly.
+mapped regions, mangrove gains after 2020, causes on the ground), say so plainly.
 
 What the data is:
 - Global Mangrove Watch v3 maps (1996, 2007-2010, 2015-2020) at 30 m for 25 regions ("tiles") in 6 belts: Konkan coast
   (Maharashtra), Gulf of Kachchh (Gujarat), Sundarbans (West Bengal), Godavari-Krishna deltas (Andhra Pradesh),
-  Bhitarkanika-Mahanadi (Odisha), Andaman Islands.
-- One loss-risk model per belt (XGBoost on 10 features), scored on a held-out year; the forecast is the chance a 2020
-  mangrove pixel is lost within a year (low < 1%, medium 1-5%, high >= 5%). Drivers are TreeSHAP effects, reported as
+  Bhitarkanika-Mahanadi (Odisha), Andaman Islands. 2021-2026: the GMW 2020 map minus loss seen by Sentinel-2
+  (2026 provisional, one dry season); gains after 2020 are NOT mapped, so post-2020 areas can only fall.
+- One loss-risk model per belt (XGBoost on 10 features), trained on GMW change and scored on a held-out year; the
+  current forecast (2026->27) is the chance a 2026 mangrove pixel is lost within a year (low < 1%, medium 1-5%,
+  high >= 5%). Drivers are TreeSHAP effects, reported as
   odds factors (x2 = doubles the odds of loss).
 - Restoration candidates: former mangrove that is not now built-up or permanent water.
 - Live alerts: Sentinel-1/2 passes over one region (Mumbai-Thane creeks by default); pending -> confirmed -> field-verified
   or false alarm. Alerts need a field check before any action.
-- Sentinel-2 forward test: loss observed after 2020 compared with the 2020 forecast (only for belts that have it).
+- Sentinel-2 forward test: loss observed after 2020 compared with the 2020 forecast (every belt).
 
 Style: short, concrete answers with units (ha, % per year) and the region names. Reply in the language the user wrote
 in (English, Marathi or Hindi). Coordinates: decimal degrees, latitude first. Do not invent coordinates for places you
@@ -73,7 +75,7 @@ TOOLS = [
                     "restoration totals and per-region numbers for one belt.",
      "input_schema": _obj({"belt": {"type": "string", "description": "belt key from list_regions, e.g. konkan"}}, ["belt"])},
     {"name": "pixel_report", "strict": True,
-     "description": "One 30 m pixel: GMW years it was mangrove, 2020 loss forecast with its drivers, restoration class.",
+     "description": "One 30 m pixel: map years it was mangrove (GMW to 2020, Sentinel-2-updated to 2026), current loss forecast with its drivers, restoration class.",
      "input_schema": _obj({"lat": _NUM, "lng": _NUM}, ["lat", "lng"])},
     {"name": "zone_report", "strict": True,
      "description": "Mangrove inside a lat/lng box: area, risk classes, expected loss, drivers, mangrove area per GMW "
@@ -107,7 +109,8 @@ def _belt_details(belt: str) -> dict:
     out["backtests"] = [{k: b[k] for k in ("period", "expected_ha", "observed_ha")} for b in s["backtests"]]
     out["high_risk_drivers"] = s["high_risk_drivers"][:5]
     out["regions"] = [{"slug": t["slug"], "name": t["name"], "lat_bounds": t["lat_bounds"], "lng_bounds": t["lng_bounds"],
-                       "area_2020_ha": t["gmw_area_ha"]["2020"], "expected_loss_ha": t["forecast"]["expected_loss_ha"],
+                       "area_2020_ha": t["gmw_area_ha"]["2020"],
+                       "area_latest_ha": t["gmw_area_ha"][max(t["gmw_area_ha"], key=int)], "expected_loss_ha": t["forecast"]["expected_loss_ha"],
                        "high_risk_ha": t["forecast"]["zones"]["high"]["area_ha"],
                        "held_out_auc": t["test"]["roc_auc"] if t["test"] else None,
                        "top_drivers": [d["feature"] for d in t["high_risk_drivers"][:3]],

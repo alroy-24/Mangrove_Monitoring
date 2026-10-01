@@ -15,7 +15,7 @@ const NOTES: Record<string, string> = {
   recent_loss_density: "Share of mangrove within ~300 m that was lost between the two previous maps.",
   dist_edge_m: "Distance to the nearest non-mangrove pixel. 30 m means the pixel is on the edge.",
   mangrove_density: "Share of the ~300 m neighbourhood that is mangrove.",
-  years_mangrove: "How many earlier GMW maps (of up to 10) show this pixel as mangrove.",
+  mangrove_persistence: "Share of the earlier maps that show this pixel as mangrove (1 = mangrove in every one).",
   dist_built_m: "Distance to built-up land (GHSL, cells ≥ 20% built).",
   built_density: "Built-up share within ~1 km.",
   dist_water_m: "Distance to water present in at least 75% of the previous 10 years.",
@@ -28,7 +28,7 @@ function sliderSpec(s: BeltSummary, key: string) {
   const lo = bins.length ? bins[0].lo : 0;
   let hi = bins.length ? bins[bins.length - 1].hi : 1;
   if (key.endsWith("_m") && key !== "elevation_m") hi = Math.min(hi, 10000);
-  const step = key.endsWith("_m") ? (key === "elevation_m" ? 0.5 : 10) : key === "years_mangrove" ? 1 : 0.01;
+  const step = key.endsWith("_m") ? (key === "elevation_m" ? 0.5 : 10) : 0.01;
   return { lo: Math.min(lo, 0), hi: Math.max(hi, lo + step), step };
 }
 

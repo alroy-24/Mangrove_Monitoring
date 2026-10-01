@@ -164,3 +164,56 @@ def test_psi_handles_ties_without_empty_bins():
     ref = np.r_[np.zeros(8_000), np.linspace(0, 1, 2_000)]      # mostly zeros, like loss density
     assert len(drift.bin_edges(ref, np.ones_like(ref))) < 9
     assert np.isfinite(drift.psi(ref, np.ones_like(ref), ref[::-1]))
+
+
+# ── Maps after 2020 (GMW 2020 minus Sentinel-2 loss) ─────────────────────────
+
+def _s2_fixture():
+    """Four GMW-2020 mangrove pixels: lost 2022 (confirmed), bare in 2026 only (provisional), bare
+    in 2024 only (one-year dip, never confirmed), never bare."""
+    from historical import recent
+    gmw = {2020: np.array([[1, 1, 1, 1, 0]], np.uint8)}
+    years = range(2020, 2027)
+    low = {y: np.zeros(4, bool) for y in years}
+    for y in (2022, 2023, 2024, 2025, 2026):
+        low[y][0] = True
+    low[2026][1] = True
+    low[2024][2] = True
+    fl = np.zeros(4, np.int16)
+    for y in range(2021, 2026):
+        fl[(fl == 0) & low[y] & low[y + 1]] = y
+    return recent, gmw, {"idx": np.arange(4, dtype=np.int32), "low": low, "first_lost": fl}
+
+
+def test_recent_maps_track_confirmed_loss_and_flag_2026_as_provisional():
+    recent, gmw, s = _s2_fixture()
+    assert s["first_lost"].tolist() == [2022, 0, 0, 0]
+    m = recent.state_maps(gmw, s)
+    assert sorted(m) == list(range(2021, 2027))
+    assert m[2021][0].tolist() == [1, 1, 1, 1, 0]
+    assert m[2022][0].tolist() == [0, 1, 1, 1, 0]
+    assert m[2025][0].tolist() == [0, 1, 1, 1, 0]          # the 2024 dip never confirmed
+    assert m[2026][0].tolist() == [0, 0, 1, 1, 0]          # provisional 2026 loss included
+    assert recent.year_source(2020) == recent.SOURCE_GMW and "provisional" in recent.year_source(2026)
+
+
+def test_known_maps_use_only_what_was_known_that_year():
+    """A forecast made in 2022 must not see that pixel 0's 2022 loss was confirmed by the 2023 image."""
+    recent, gmw, s = _s2_fixture()
+    m22 = recent.known_maps(gmw, s, 2022)
+    assert sorted(m22) == [2020, 2021, 2022]
+    assert m22[2021][0].tolist() == [1, 1, 1, 1, 0]
+    assert m22[2022][0].tolist() == [0, 1, 1, 1, 0]        # bare in 2022 itself: visible in 2022
+    m24 = recent.known_maps(gmw, s, 2024)
+    assert m24[2024][0].tolist() == [0, 1, 0, 1, 0]        # 2024's own bare pixels count as gone in 2024
+    m21 = recent.known_maps(gmw, s, 2021)
+    assert m21[2021][0].tolist() == [1, 1, 1, 1, 0]
+
+
+def test_history_bits_hold_more_than_16_years(tmp_path):
+    years = list(range(2000, 2020))
+    maps = {y: np.zeros((1, 2), np.uint8) for y in years}
+    maps[2019][0, 1] = 1
+    outputs.save_history_bits(tmp_path, maps)
+    bits = np.load(tmp_path / "hist_bits.npy")
+    assert [y for k, y in enumerate(years) if int(bits[0]) >> k & 1] == [2019]

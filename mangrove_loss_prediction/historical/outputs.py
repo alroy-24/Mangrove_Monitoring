@@ -3,9 +3,12 @@ Per-tile outputs of the real-data pipeline, written to outputs/real/tiles/<slug>
 Pixel arrays hold only the pixels that matter (flat index into the tile grid +
 value), so they stay small and the API can memory-map them:
 
-    gmw_<year>.png, change_<y1>_<y2>.png   transparent map overlays of the GMW history
-    hist_idx.npy, hist_bits.npy            pixels mangrove in any GMW year; bit k = GMW_YEARS[k]
-    px_idx.npy, px_X.npy, px_risk.npy      2020 mangrove pixels: features (float16) and forecast risk
+    gmw_<year>.png, change_<y1>_<y2>.png   transparent map overlays of the map history (GMW v3 to 2020,
+                                           then GMW 2020 updated with Sentinel-2 loss, recent.py)
+    hist_idx.npy, hist_bits.npy            pixels mangrove in any map year; bit k = k-th map year (index.json "years")
+    px_idx.npy, px_X.npy, px_risk.npy      current forecast (2026 mangrove pixels): features (float16) and risk
+    px_*_2020.npy                          the 2020 forecast, kept for the Sentinel-2 forward test and drift check
+    px_idx_<y>.npy, px_risk_<y>.npy        forecasts refreshed with Sentinel-2 in 2021-2024 (backtests)
     risk.png, risk.tif                     forecast overlay and GeoTIFF (for GIS)
     rest_idx.npy, rest_cls.npy, restoration.png, sites.json   restoration candidates (1 medium, 2 high)
 
@@ -66,7 +69,7 @@ CHANGE_RGBA = {1: [134, 239, 172, 90], 2: [22, 163, 74, 235], 3: [220, 38, 38, 2
 
 
 def save_history_overlays(out, maps: dict):
-    """Mangrove extent for every GMW year, and change between consecutive years and 1996->2020."""
+    """Mangrove extent for every map year, and change between consecutive years and first -> last year."""
     for y, m in maps.items():
         save_classes(out, f"gmw_{y}", m.astype(np.int8), EXTENT_RGBA)
     years = sorted(maps)
@@ -80,14 +83,15 @@ def save_history_overlays(out, maps: dict):
 
 
 def save_history_bits(out, maps: dict):
-    """Per-pixel GMW history for every pixel that was ever mangrove (bit k = GMW_YEARS[k])."""
-    ever = np.zeros(maps[GMW_YEARS[0]].shape, bool)
-    for y in GMW_YEARS:
+    """Per-pixel map history for every pixel that was ever mangrove (bit k = k-th year of sorted(maps))."""
+    years = sorted(maps)
+    ever = np.zeros(maps[years[0]].shape, bool)
+    for y in years:
         ever |= maps[y] == 1
     idx = np.flatnonzero(ever.ravel()).astype(np.int32)
-    bits = np.zeros(len(idx), np.uint16)
-    for k, y in enumerate(GMW_YEARS):
-        bits |= (maps[y].ravel()[idx].astype(np.uint16) & 1) << k
+    bits = np.zeros(len(idx), np.uint32)
+    for k, y in enumerate(years):
+        bits |= (maps[y].ravel()[idx].astype(np.uint32) & 1) << k
     np.save(out / "hist_idx.npy", idx)
     np.save(out / "hist_bits.npy", bits)
 

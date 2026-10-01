@@ -10,7 +10,7 @@ import type { TileStat } from "@/lib/api";
 import { COAST_COLOR } from "@/lib/belts";
 import { useApi } from "@/lib/use-api";
 
-const CURVES = ["dist_edge_m", "recent_loss_density", "mangrove_density", "years_mangrove",
+const CURVES = ["dist_edge_m", "recent_loss_density", "mangrove_density", "mangrove_persistence",
                 "dist_built_m", "built_density", "water_occurrence", "elevation_m"];
 
 const X_OPTIONS: { key: keyof TileStat; label: string; fmt: (v: number) => string }[] = [

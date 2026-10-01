@@ -38,9 +38,16 @@ function FitTo({ bounds }: { bounds: LatLngBounds | null }) {
   return null;
 }
 
+/** "1996, 2007–2010, 2015–2026": runs of consecutive map years collapsed. */
 function yearsText(years: number[]): string {
-  if (!years.length) return "never mapped as mangrove (1996–2020)";
-  return `mangrove in ${years.join(", ")}`;
+  if (!years.length) return "never mapped as mangrove";
+  const runs: number[][] = [];
+  for (const y of years) {
+    const run = runs[runs.length - 1];
+    if (run && y === run[run.length - 1] + 1) run.push(y);
+    else runs.push([y]);
+  }
+  return `mangrove in ${runs.map((r) => (r.length > 1 ? `${r[0]}–${r[r.length - 1]}` : `${r[0]}`)).join(", ")}`;
 }
 
 function PixelPopup() {
@@ -85,7 +92,9 @@ function PixelPopup() {
               </>
             )}
             {!info.mangrove && info.mangrove_years.length > 0 && (
-              <p style={{ marginTop: 6 }}>Not mangrove in 2020 (lost after {Math.max(...info.mangrove_years)}).</p>
+              <p style={{ marginTop: 6 }}>
+                Not mangrove in {info.forecast.slice(0, 4)} (last mapped as mangrove in {Math.max(...info.mangrove_years)}).
+              </p>
             )}
             {info.restoration && (
               <p style={{ marginTop: 6, color: "#6D28D9" }}>Restoration candidate · {info.restoration} suitability</p>

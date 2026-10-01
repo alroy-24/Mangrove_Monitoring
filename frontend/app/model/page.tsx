@@ -55,7 +55,7 @@ export default function ModelPage() {
               <Metric label="Loss caught, riskiest 10%" value={pct(best.loss_caught_top10pct)} note="of next year's loss" tone="text-accent" />
               <Metric label="Avg. precision" value={best.avg_precision.toFixed(2)} note={`base rate ${(best.base_rate * 100).toFixed(1)}%`} tone="text-teal" />
               <Metric label={`Forecast ${f.from_year}→${f.to_year}`} value={fmtHa(f.expected_loss_ha)}
-                      note={f.range_ha ? `range ${fmtHa(f.range_ha[0])}–${fmtHa(f.range_ha[1])}` : ""} tone="text-danger" />
+                      note={f.range_ha ? `range ${fmtHa(f.range_ha[0])}–${fmtHa(f.range_ha[1])} (GMW-style loss, upper estimate)` : ""} tone="text-danger" />
             </div>
           </div>
 

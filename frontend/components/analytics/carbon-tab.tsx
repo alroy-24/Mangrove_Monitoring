@@ -1,6 +1,6 @@
 "use client";
 
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from "recharts";
 import { Leaf, Wind, TrendingDown, IndianRupee } from "lucide-react";
 import { real } from "@/lib/api";
 import { useApi, fmtInr, fmtInt } from "@/lib/use-api";
@@ -17,6 +17,8 @@ export default function CarbonTab({ belt }: { belt: string }) {
   const now = data.carbon[last];
   const chart = years.map((y) => ({ year: String(y), stock: data.carbon[String(y)].carbon_stock_tco2 / 1e6 }));
   const c = data.constants;
+  const gmwLast = data.gmw_last_year;
+  const hasS2 = gmwLast != null && years[years.length - 1] > gmwLast;
 
   return (
     <div className="space-y-6">
@@ -34,7 +36,10 @@ export default function CarbonTab({ belt }: { belt: string }) {
 
       <div className="card">
         <h3 className="section-title mb-1">Carbon stock, {data.name} (MtCO₂)</h3>
-        <p className="text-xs text-muted mb-4">Stock follows mapped area: Global Mangrove Watch hectares × a literature stock per hectare.</p>
+        <p className="text-xs text-muted mb-4">
+          Stock follows mapped area: Global Mangrove Watch hectares × a literature stock per hectare.
+          {hasS2 && ` After ${gmwLast}: GMW ${gmwLast} minus Sentinel-2-observed loss (gains not mapped, so stock can only fall; ${years[years.length - 1]} provisional).`}
+        </p>
         <ResponsiveContainer width="100%" height={260}>
           <LineChart data={chart} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
             <CartesianGrid stroke="#EEF2F6" vertical={false} />
@@ -43,6 +48,10 @@ export default function CarbonTab({ belt }: { belt: string }) {
                    tickFormatter={(v) => Number(v).toFixed(1)} />
             <Tooltip contentStyle={{ border: "1px solid #E2E8F0", borderRadius: 8, fontSize: 12 }}
                      formatter={(v) => [`${Number(v).toFixed(3)} MtCO₂`, "Carbon stock"]} />
+            {hasS2 && (
+              <ReferenceLine x={String(gmwLast)} stroke="#94A3B8" strokeDasharray="4 4"
+                             label={{ value: "Sentinel-2 →", position: "insideTopRight", fontSize: 11, fill: "#64748B" }} />
+            )}
             <Line type="monotone" dataKey="stock" stroke="#16A34A" strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
           </LineChart>
         </ResponsiveContainer>

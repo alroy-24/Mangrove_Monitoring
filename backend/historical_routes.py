@@ -1,5 +1,6 @@
 """
-/api/real/* — the real-data pipeline across India's mangrove belts (GMW v3, 30 m).
+/api/real/* — the real-data pipeline across India's mangrove belts (GMW v3 to 2020, then GMW 2020
+updated with Sentinel-2 loss to 2026; 30 m).
 Serves what `python -m historical.run` writes to outputs/real/:
 
     index.json                  belts, tiles and national totals
@@ -199,6 +200,13 @@ def real_sentinel(belt: str):
                  "No Sentinel-2 validation for this belt — python -m historical.sentinel")
 
 
+@router.get("/belts/{belt}/drift")
+def real_drift(belt: str):
+    """Is the forecast still fit? Input drift, skill by year, greenness, and refreshed-input backtests."""
+    belt_summary(belt)
+    return _json(REAL_DIR / "belts" / belt / "drift.json", "No drift check for this belt — python -m historical.drift")
+
+
 @router.get("/national")
 def real_national():
     return _json(REAL_DIR / "national.json", "Cross-belt experiments not run — python -m historical.run --national")
@@ -295,11 +303,12 @@ def zone_stats(b: Box, explain: bool = True) -> Optional[dict]:
     history = np.zeros(len(years))
     restore = {"medium": 0.0, "high": 0.0}
     contrib_sum, contrib_n, driver_belts = None, 0, set()
-    thresholds = None
+    thresholds = forecast = None
     rng = np.random.default_rng(0)
     for t in tiles:
         s = belt_summary(t.belt)
         thresholds = s["forecast"]["thresholds"]
+        forecast = f"{s['forecast']['from_year']}→{s['forecast']['to_year']}"
         box = t.box(b.lat_min, b.lat_max, b.lng_min, b.lng_max)
         pos = t.in_box("px_idx", box)
         risk = t.a("px_risk")[pos].astype(np.float32)
@@ -351,7 +360,8 @@ def zone_stats(b: Box, explain: bool = True) -> Optional[dict]:
         "carbon_stock_tco2": round(area * C_STOCK_TC_HA * CO2_PER_TC, 0),
         "annual_value_inr": round(area * ESV_TOTAL, 0),
         "source": "real",
-        "forecast": "2020→2021",
+        "forecast": forecast,
+        "year_sources": index().get("year_sources"),
     }
 
 
@@ -436,6 +446,8 @@ def real_analytics(belt: str = "all"):
         "economic": {y: economic_metrics(area[str(y)]) for y in years},
         "net_change_ha": round(area[str(last)] - area[str(first)], 1),
         "carbon_lost_tco2": round(lost_ha * C_STOCK_TC_HA * CO2_PER_TC, 0),
+        "year_sources": idx.get("year_sources"),
+        "gmw_last_year": idx.get("gmw_last_year", last),
         "constants": CONSTANTS,
     }
 

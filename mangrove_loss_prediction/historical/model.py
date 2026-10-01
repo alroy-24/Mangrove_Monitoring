@@ -7,7 +7,9 @@ be gone at the map after that (so one-year flicker doesn't count)?
 
   train  2007->08, 08->09, 09->10, 15->16, 16->17, 17->18   (one-year steps only)
   test   2018->19  (persistence checked against 2020)
-  final  refit on all of the above, forecast 2020->21 for every tile
+  final  refit on all of the above; forecast 2020->21 (kept to validate against Sentinel-2), the
+         same model on inputs refreshed with Sentinel-2 in 2021-2024 (backtests), and the current
+         forecast 2026->27 from GMW 2020 updated with Sentinel-2 loss (recent.py)
 
 Evaluation, all on the belt's tiles pooled:
   - models vs single-rule baselines on the held-out year
@@ -40,7 +42,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import regions
-from . import outputs
+from . import outputs, recent
 from .features import FEATURE_LABELS, FEATURES, features_at, load_layers
 from .gmw import GMW_YEARS, change_table, load_gmw, region_grid
 from .store import CACHE_DIR, TileStore
@@ -50,7 +52,9 @@ TRAIN_PERIODS = [(2007, 2008, 2009), (2008, 2009, 2010), (2009, 2010, 2015),
                  (2015, 2016, 2017), (2016, 2017, 2018), (2017, 2018, 2019)]
 TEST_PERIOD   = (2018, 2019, 2020)
 LABELLED      = TRAIN_PERIODS + [TEST_PERIOD]
-FORECAST_FROM = 2020
+FORECAST_FROM = 2020                       # last GMW map: the forecast validated against Sentinel-2
+REFRESH_YEARS = [2021, 2022, 2023, 2024]   # forecasts re-made on Sentinel-2-refreshed inputs (backtests)
+CURRENT_FROM  = 2026                       # the forecast the site shows
 
 # Risk classes on the (prior-corrected) annual loss probability
 RISK_CLASSES = {"low": 0.0, "medium": 0.01, "high": 0.05}
@@ -273,20 +277,51 @@ def _tile_data(ti: int, t: dict, neg_rate: float, rng, out_dir: Path) -> dict:
     X_now = _stack(f, idx_now)
     del f
 
+    # After 2020: GMW 2020 minus Sentinel-2-observed loss (loss only; gains are not mapped)
+    s2 = recent.s2_loss(t, maps[FORECAST_FROM]) if recent.available(t) else None
+    if s2 is not None:
+        del s2["ndvi"]
+    maps_all = {**maps, **recent.state_maps(maps, s2)} if s2 is not None else maps
+
     out_dir.mkdir(parents=True, exist_ok=True)
-    outputs.save_history_overlays(out_dir, maps)
-    outputs.save_history_bits(out_dir, maps)
+    outputs.save_history_overlays(out_dir, maps_all)
+    outputs.save_history_bits(out_dir, maps_all)
     static = {
-        "gmw_area_ha": {str(y): round(grid.mask_area_ha(m), 1) for y, m in sorted(maps.items())},
-        "gmw_change": [{"period": r["period"], "loss_ha": round(r["loss_ha"], 1), "gain_ha": round(r["gain_ha"], 1),
+        "gmw_area_ha": {str(y): round(grid.mask_area_ha(m), 1) for y, m in sorted(maps_all.items())},
+        "gmw_change": [{"period": r["period"], "loss_ha": round(r["loss_ha"], 1),
+                        "gain_ha": round(r["gain_ha"], 1) if _is_gmw(r["period"]) else None,
                         "persistent_share": (round(r["persistent_loss_px"] / r["loss_px"], 3)
-                                             if r.get("persistent_loss_px") is not None and r["loss_px"] else None)}
-                       for r in change_table(maps, grid)],
+                                             if _is_gmw(r["period"]) and r.get("persistent_loss_px") is not None
+                                             and r["loss_px"] else None),
+                        "source": recent.year_source(int(r["period"][5:]))}
+                       for r in change_table(maps_all, grid)],
         "lost_to": outputs.lost_to(maps, layers, grid),
         "restoration": outputs.restoration(out_dir, maps, layers, grid, res),
     }
     return {"tile": t, "grid": grid, "px_ha": px_ha, "train": train_parts, "test": test,
-            "test_train_sel": test_train_sel, "idx_now": idx_now, "X_now": X_now, "static": static}
+            "test_train_sel": test_train_sel, "idx_now": idx_now, "X_now": X_now, "static": static, "s2": s2}
+
+
+def _is_gmw(period: str) -> bool:
+    """A change period between two GMW maps (both years <= 2020)."""
+    return int(period[5:]) <= FORECAST_FROM
+
+
+def _refreshed_inputs(t: dict, year: int, s2: dict):
+    """Mangrove pixels and features as known in `year` (> 2020): GMW plus Sentinel-2 loss known by then."""
+    maps = recent.known_maps(load_gmw(t), s2, year)
+    idx = np.flatnonzero(maps[year].ravel() == 1).astype(np.int32)
+    f = features_at(year, maps, load_layers(t), t["resolution_m"])
+    X = _stack(f, idx)
+    del f, maps
+    return idx, X
+
+
+def _prob(booster, X: np.ndarray, neg_rate: float) -> np.ndarray:
+    """Prior-corrected loss probability (same as summing _explain, without the SHAP cost)."""
+    import xgboost as xgb
+    margin = booster.predict(xgb.DMatrix(X), output_margin=True) + np.log(neg_rate)
+    return (1 / (1 + np.exp(-margin))).astype(np.float32)
 
 
 # ── Belt ─────────────────────────────────────────────────────────────────────
@@ -407,25 +442,42 @@ def run_belt(belt_key: str, log=print) -> dict:
 
     shap_abs = np.zeros(len(FEATURES)); shap_n = 0
     hi_contrib = np.zeros(len(FEATURES)); hi_n = 0
-    exp_total = 0.0
+    exp_total = exp_2020 = 0.0
     zone_px = np.zeros(3, np.int64)
     tile_rows = []
+    current_from = CURRENT_FROM if all(d["s2"] is not None for d in data) else FORECAST_FROM
     for ti, d in enumerate(data):
         t, grid, out = d["tile"], d["grid"], tile_root / d["tile"]["slug"]
-        contrib = _explain(booster, d["X_now"], neg_rate)
+        p20 = _prob(booster, d["X_now"], neg_rate)
+        exp_2020 += float(p20.sum() * d["px_ha"])
+        np.save(out / "px_idx_2020.npy", d["idx_now"])
+        np.save(out / "px_X_2020.npy", d["X_now"].astype(np.float16))
+        np.save(out / "px_risk_2020.npy", p20.astype(np.float16))
+        if current_from > FORECAST_FROM:
+            for y in REFRESH_YEARS:
+                idx_y, X_y = _refreshed_inputs(t, y, d["s2"])
+                np.save(out / f"px_idx_{y}.npy", idx_y)
+                np.save(out / f"px_risk_{y}.npy", _prob(booster, X_y, neg_rate).astype(np.float16))
+                del X_y
+            idx_now, X_now = _refreshed_inputs(t, current_from, d["s2"])
+        else:
+            idx_now, X_now = d["idx_now"], d["X_now"]
+        d["X_now"] = None
+
+        contrib = _explain(booster, X_now, neg_rate)
         p_now = 1 / (1 + np.exp(-contrib.sum(axis=1)))
         risk = np.zeros(grid.shape, np.float32)
-        risk.ravel()[d["idx_now"]] = p_now
-        zones = _zones_from(risk, d["idx_now"], grid.shape)
+        risk.ravel()[idx_now] = p_now
+        zones = _zones_from(risk, idx_now, grid.shape)
         outputs.save_risk(out, risk, zones >= 0, zones, RISK_CLASSES)
         outputs.save_geotiff(out / "risk.tif", np.where(zones >= 0, risk, -1).astype(np.float32), grid, -1)
-        np.save(out / "px_idx.npy", d["idx_now"])
-        np.save(out / "px_X.npy", d["X_now"].astype(np.float16))
+        np.save(out / "px_idx.npy", idx_now)
+        np.save(out / "px_X.npy", X_now.astype(np.float16))
         np.save(out / "px_risk.npy", p_now.astype(np.float16))
         for old in ("risk.npy", "zones.npy", "restoration.npy", "explain_idx.npy", "explain_X.npy"):
             (out / old).unlink(missing_ok=True)
 
-        z = zones.ravel()[d["idx_now"]]
+        z = zones.ravel()[idx_now]
         shap_abs += np.abs(contrib[:, :-1]).sum(axis=0); shap_n += len(contrib)
         risky = z >= 1
         tile_drivers = []
@@ -437,10 +489,10 @@ def run_belt(belt_key: str, log=print) -> dict:
                             for j in np.argsort(-mean_c)[:5] if mean_c[j] > 0]
         exp_ha = float(p_now.sum() * d["px_ha"])
         exp_total += exp_ha
-        Xn = d["X_now"]
+        Xn = X_now
         one_year = [(c, float(d["static"]["gmw_area_ha"][c["period"][:4]])) for c in d["static"]["gmw_change"]
-                    if int(c["period"][5:]) - int(c["period"][:4]) == 1]
-        context = {   # mangrove-pixel averages in 2020, for cross-tile comparisons
+                    if int(c["period"][5:]) - int(c["period"][:4]) == 1 and _is_gmw(c["period"])]
+        context = {   # mangrove-pixel averages in the current forecast year, for cross-tile comparisons
             "loss_rate_pct_yr": round(float(np.mean([c["loss_ha"] / a * 100 for c, a in one_year if a > 0])), 3)
                                 if one_year else None,
             "edge_share": round(float((Xn[:, col["dist_edge_m"]] <= 45).mean()), 4),
@@ -460,7 +512,7 @@ def run_belt(belt_key: str, log=print) -> dict:
             **d["static"],
             "test": per_tile_test[t["slug"]],
             "forecast": {
-                "mangrove_px": int(len(d["idx_now"])),
+                "mangrove_px": int(len(idx_now)),
                 "expected_loss_ha": round(exp_ha, 1),
                 "zones": {name: {"count": int(counts[k]), "pct": round(float(counts[k]) / max(1, len(z)) * 100, 2),
                                  "area_ha": round(float(counts[k]) * d["px_ha"], 1)}
@@ -469,7 +521,7 @@ def run_belt(belt_key: str, log=print) -> dict:
             "high_risk_drivers": tile_drivers,
             "context": context,
         })
-        del contrib
+        del contrib, X_now
 
     shap_mean = shap_abs / max(1, shap_n)
     hi_mean = hi_contrib / max(1, hi_n)
@@ -477,19 +529,24 @@ def run_belt(belt_key: str, log=print) -> dict:
                            "mean_abs_shap": round(float(s), 4)}
                           for f, g, s in zip(FEATURES, gain, shap_mean)), key=lambda d: -d["mean_abs_shap"])
 
-    years = [str(y) for y in GMW_YEARS]
+    years = sorted(set.intersection(*(set(r["gmw_area_ha"]) for r in tile_rows)), key=int)
     area = {y: round(sum(r["gmw_area_ha"][y] for r in tile_rows), 1) for y in years}
-    change = [{"period": c["period"],
-               "loss_ha": round(sum(r["gmw_change"][i]["loss_ha"] for r in tile_rows), 1),
-               "gain_ha": round(sum(r["gmw_change"][i]["gain_ha"] for r in tile_rows), 1)}
-              for i, c in enumerate(tile_rows[0]["gmw_change"])]
+    periods = [c["period"] for c in tile_rows[0]["gmw_change"] if c["period"][:4] in years and c["period"][5:] in years]
+    change = []
+    for per in periods:
+        rows = [next(c for c in r["gmw_change"] if c["period"] == per) for r in tile_rows]
+        change.append({"period": per, "loss_ha": round(sum(c["loss_ha"] for c in rows), 1),
+                       "gain_ha": round(sum(c["gain_ha"] for c in rows), 1) if _is_gmw(per) else None,
+                       "source": rows[0]["source"]})
     n_now = int(zone_px.sum())
     summary = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "belt": belt_key, "name": belt["name"], "state": belt["state"], "coast": belt["coast"],
         "tiles_missing": missing,
         "resolution_m": tiles[0]["resolution_m"],
-        "data_source": "Global Mangrove Watch v3 (1996, 2007–2010, 2015–2020) via Earth Engine",
+        "data_source": ("Global Mangrove Watch v3 (1996, 2007–2010, 2015–2020) via Earth Engine; 2021–2026: GMW 2020 "
+                        "minus loss seen by Sentinel-2 (dry-season NDVI), 2026 provisional; gains after 2020 not mapped"),
+        "year_sources": {y: recent.year_source(int(y)) for y in years},
         "label": "mangrove in year t, gone at t+1 and still gone at the next map",
         "train_periods": [f"{t0}-{t1}" for t0, t1, _ in TRAIN_PERIODS],
         "test_period": f"{TEST_PERIOD[0]}-{TEST_PERIOD[1]}",
@@ -510,8 +567,10 @@ def run_belt(belt_key: str, log=print) -> dict:
         "backtests": backtests,
         "driver_curves": driver_curves(labelled),
         "explain": {"features": FEATURES, "labels": FEATURE_LABELS, "prior_logit_shift": round(float(np.log(neg_rate)), 5)},
+        "forecast_2020": {"from_year": FORECAST_FROM, "to_year": FORECAST_FROM + 1,
+                          "expected_loss_ha": round(exp_2020, 1)},
         "forecast": {
-            "from_year": FORECAST_FROM, "to_year": FORECAST_FROM + 1,
+            "from_year": current_from, "to_year": current_from + 1,
             "mangrove_px": n_now,
             "expected_loss_ha": round(exp_total, 1),
             "range_ha": [round(exp_total * min(ratios), 1), round(exp_total * max(ratios), 1)] if ratios else None,
@@ -571,12 +630,16 @@ def write_index():
         if not p.exists():
             continue
         s = json.loads(p.read_text(encoding="utf-8"))
-        one_year = [c["loss_ha"] for c in s["gmw_change"] if int(c["period"][5:]) - int(c["period"][:4]) == 1]
+        one_year = [c["loss_ha"] for c in s["gmw_change"]
+                    if int(c["period"][5:]) - int(c["period"][:4]) == 1 and _is_gmw(c["period"])]
+        s2_years = [c["loss_ha"] for c in s["gmw_change"]
+                    if c.get("source") == recent.SOURCE_S2 and int(c["period"][:4]) >= FORECAST_FROM]
         best = s["results"].get("XGBoost") or {}
         belts.append({
             "key": b["key"], "name": b["name"], "state": b["state"], "coast": b["coast"],
             "area_ha": s["gmw_area_ha"],
             "mean_yearly_loss_ha": round(float(np.mean(one_year)), 1) if one_year else None,
+            "mean_yearly_loss_s2_ha": round(float(np.mean(s2_years)), 1) if s2_years else None,
             "roc_auc": best.get("roc_auc"),
             "loss_caught_top10pct": best.get("loss_caught_top10pct"),
             "unseen_tile_auc": (s["results"].get("XGBoost, unseen tile (leave one out)") or {}).get("roc_auc"),
@@ -588,23 +651,29 @@ def write_index():
             "top_driver": s["high_risk_drivers"][0]["feature"] if s["high_risk_drivers"] else None,
             "sentinel_validation": (OUT_DIR / "belts" / b["key"] / "sentinel_validation.json").exists(),
             "tiles": [{"slug": t["slug"], "name": t["name"], "lat_bounds": t["lat_bounds"], "lng_bounds": t["lng_bounds"],
-                       "grid_shape": t["grid_shape"], "area_2020_ha": t["gmw_area_ha"][str(GMW_YEARS[-1])]}
+                       "grid_shape": t["grid_shape"], "area_2020_ha": t["gmw_area_ha"][str(GMW_YEARS[-1])],
+                       "area_last_ha": t["gmw_area_ha"][max(t["gmw_area_ha"], key=int)]}
                       for t in s["tiles"]],
             "generated_at": s["generated_at"],
         })
-    last = str(GMW_YEARS[-1])
+    years = sorted(set.intersection(*(set(b["area_ha"]) for b in belts)), key=int) if belts else [str(y) for y in GMW_YEARS]
+    first = json.loads((OUT_DIR / "belts" / belts[0]["key"] / "summary.json").read_text(encoding="utf-8")) if belts else {}
     index = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "years": GMW_YEARS,
+        "years": [int(y) for y in years],
+        "year_sources": {y: recent.year_source(int(y)) for y in years},
+        "gmw_last_year": FORECAST_FROM,
+        "forecast": {"from_year": first.get("forecast", {}).get("from_year", FORECAST_FROM),
+                     "to_year": first.get("forecast", {}).get("to_year", FORECAST_FROM + 1)},
         "belts": belts,
         "totals": {
-            "area_ha": {str(y): round(sum(b["area_ha"][str(y)] for b in belts), 1) for y in GMW_YEARS},
+            "area_ha": {y: round(sum(b["area_ha"][y] for b in belts), 1) for y in years},
             "expected_loss_ha": round(sum(b["expected_loss_ha"] for b in belts), 1),
             "high_risk_ha": round(sum(b["high_risk_ha"] for b in belts), 1),
             "restoration_ha": round(sum(b["restoration_ha"] for b in belts), 1),
             "n_tiles": sum(len(b["tiles"]) for b in belts),
         } if belts else None,
-        "last_year": int(last),
+        "last_year": int(years[-1]),
     }
     (OUT_DIR / "index.json").write_text(json.dumps(index, indent=1), encoding="utf-8")
     return index

@@ -5,7 +5,6 @@ import type { Driver } from "@/lib/api";
 /** Format a feature value in its own units. */
 export function fmtFeature(key: string, v: number): string {
   if (key.endsWith("_m")) return v >= 1000 ? `${(v / 1000).toFixed(1)} km` : `${Math.round(v)} m`;
-  if (key === "years_mangrove") return `${v.toFixed(v % 1 ? 1 : 0)} maps`;
   return `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`;
 }
 

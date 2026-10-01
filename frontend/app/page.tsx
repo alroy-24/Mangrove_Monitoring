@@ -60,7 +60,7 @@ export default function DashboardPage() {
             <p className="text-xs text-muted mb-4">
               Indexed to {first} = 100 so small and large belts share one scale (hover for hectares).
             </p>
-            <AreaIndexChart belts={index.belts} years={index.years} />
+            <AreaIndexChart belts={index.belts} years={index.years} gmwLast={index.gmw_last_year} />
           </div>
           <div className="card lg:col-span-2 overflow-x-auto">
             <h2 className="section-title mb-4">Belts</h2>
@@ -126,7 +126,7 @@ export default function DashboardPage() {
         <h2 className="section-title mb-4">How it works</h2>
         <div className="grid sm:grid-cols-4 gap-4">
           {[
-            { step: "01", title: "History", desc: "11 Global Mangrove Watch maps (1996–2020) per region at 30 m, with built-up land (GHSL), water history (JRC) and elevation (NASADEM)." },
+            { step: "01", title: "History", desc: "11 Global Mangrove Watch maps (1996–2020) per region at 30 m, updated to 2026 with the loss Sentinel-2 has seen, plus built-up land (GHSL), water history (JRC) and elevation (NASADEM)." },
             { step: "02", title: "Risk model", desc: "One model per belt learns which mangrove pixels are lost the next year; scored on a held-out year, held-out regions and other belts." },
             { step: "03", title: "Explain & act", desc: "TreeSHAP names the drivers behind every forecast; former mangrove is ranked for restoration." },
             { step: "04", title: "Live watch", desc: "Each Sentinel-1/2 pass is compared with a rolling baseline; confirmed losses reach Telegram with evidence imagery." },

@@ -13,7 +13,7 @@ import { useApi, fmtHa } from "@/lib/use-api";
 type Layer = "risk" | "extent" | "change" | "observed" | "restoration";
 
 const LAYERS: { key: Layer; label: string }[] = [
-  { key: "risk", label: "Loss risk 2020→21" },
+  { key: "risk", label: "Loss risk" },
   { key: "extent", label: "Mangrove extent" },
   { key: "change", label: "Change" },
   { key: "observed", label: "Loss since 2020" },
@@ -26,7 +26,7 @@ const LEGENDS: Record<Layer, { color: string; label: string }[]> = {
     { color: "#D97706", label: "Medium 1–5%" },
     { color: "#DC2626", label: "High ≥ 5%" },
   ],
-  extent: [{ color: "rgba(22,163,74,0.8)", label: "Mangrove (Global Mangrove Watch)" }],
+  extent: [{ color: "rgba(22,163,74,0.8)", label: "Mangrove (GMW v3 to 2020; then GMW 2020 minus Sentinel-2 loss)" }],
   change: [
     { color: "#DC2626", label: "Lost" },
     { color: "#16A34A", label: "Gained" },
@@ -46,8 +46,8 @@ export default function MapPage() {
   const { data: index, error } = useApi(real.index);
   const [belt, setBelt] = useBelt();
   const [layer, setLayer] = useState<Layer>("risk");
-  const [year, setYear] = useState(2020);
-  const [period, setPeriod] = useState("1996_2020");
+  const [year, setYear] = useState<number | null>(null);
+  const [period, setPeriod] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [drawMode, setDrawMode] = useState(false);
   const [report, setReport] = useState<Report | null>(null);
@@ -60,6 +60,14 @@ export default function MapPage() {
     const ps = years.slice(1).map((y, i) => [years[i], y]);
     return years.length ? [[years[0], years[years.length - 1]], ...ps] : [];
   }, [years]);
+  const shownYear = year ?? years[years.length - 1] ?? 2020;
+  const shownPeriod = period ?? (periods.length ? `${periods[0][0]}_${periods[0][1]}` : "");
+  const gmwLast = index?.gmw_last_year ?? 2020;
+  const provisional = (y: number) => index?.year_sources?.[String(y)]?.includes("provisional") ?? false;
+  const fc = index?.forecast;
+  const layerLabel = (l: { key: Layer; label: string }) =>
+    l.key === "risk" && fc ? `Loss risk ${fc.from_year}→${String(fc.to_year).slice(2)}`
+    : l.key === "observed" ? `Loss since ${gmwLast}` : l.label;
 
   const tiles = useMemo(() => (index ? beltTiles(index.belts, ALL) : []), [index]);
   // Sentinel-2 observed loss exists only for belts that have been scored with historical.sentinel
@@ -82,14 +90,14 @@ export default function MapPage() {
   // Time-lapse over the GMW years
   useEffect(() => {
     if (!playing || !years.length) return;
-    const id = setInterval(() => setYear((y) => years[(years.indexOf(y) + 1) % years.length]), 1200);
+    const id = setInterval(() => setYear((y) => years[(years.indexOf(y ?? years[years.length - 1]) + 1) % years.length]), 1200);
     return () => clearInterval(id);
   }, [playing, years]);
 
   const overlay: OverlayName = layer === "risk" ? "risk"
     : layer === "restoration" ? "restoration"
     : layer === "observed" ? "s2loss"
-    : layer === "extent" ? `gmw_${year}` : (`change_${period}` as OverlayName);
+    : layer === "extent" ? `gmw_${shownYear}` : (`change_${shownPeriod}` as OverlayName);
 
   const onZone = useCallback(async (b: ZoneBounds) => {
     setDrawMode(false);
@@ -116,7 +124,9 @@ export default function MapPage() {
         </div>
         <h1 className="text-2xl font-bold text-foreground">India&apos;s Mangrove Belts at 30 m</h1>
         <p className="text-muted text-sm mt-1 max-w-3xl">
-          Global Mangrove Watch history (1996–2020) and a loss-risk forecast for every mangrove pixel in
+          Global Mangrove Watch history ({years[0] ?? 1996}–{gmwLast}), updated with the loss Sentinel-2 has seen up
+          to {years[years.length - 1] ?? 2026}, and a {fc ? `${fc.from_year}→${fc.to_year}` : ""} loss-risk forecast for every
+          mangrove pixel in
           {index ? ` ${index.totals?.n_tiles} regions across ${index.belts.length} belts` : " the mapped belts"}.
           Click any pixel to see its history and <em>why</em> it is at risk, or draw a zone for a report.
         </p>
@@ -134,7 +144,7 @@ export default function MapPage() {
                         onClick={() => { setLayer(l.key); setPlaying(false); }}
                         className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
                           layer === l.key ? "bg-accent text-white" : "text-muted hover:text-foreground"}`}>
-                  {l.label}
+                  {layerLabel(l)}
                 </button>
               ))}
             </div>
@@ -148,16 +158,17 @@ export default function MapPage() {
                 </button>
                 {years.map((y) => (
                   <button key={y} onClick={() => { setYear(y); setPlaying(false); }}
+                          title={index?.year_sources?.[String(y)]}
                           className={`px-2 py-1.5 rounded-lg text-xs font-semibold ${
-                            year === y ? "bg-gray-100 text-foreground" : "text-muted hover:text-foreground"}`}>
-                    {y}
+                            shownYear === y ? "bg-gray-100 text-foreground" : y > gmwLast ? "text-danger/80 hover:text-foreground" : "text-muted hover:text-foreground"}`}>
+                    {y}{provisional(y) ? "*" : ""}
                   </button>
                 ))}
               </div>
             )}
 
             {layer === "change" && (
-              <select className="btn-outline py-2" value={period} onChange={(e) => setPeriod(e.target.value)}
+              <select className="btn-outline py-2" value={shownPeriod} onChange={(e) => setPeriod(e.target.value)}
                       aria-label="Change period">
                 {periods.map(([a, b]) => (
                   <option key={`${a}_${b}`} value={`${a}_${b}`}>{a} → {b}</option>
@@ -194,7 +205,10 @@ export default function MapPage() {
 
       <div className="card flex flex-wrap items-center gap-x-8 gap-y-3">
         <div>
-          <p className="label mb-2">{LAYERS.find((l) => l.key === layer)?.label}{layer === "extent" ? ` · ${year}` : ""}</p>
+          <p className="label mb-2">
+            {layerLabel(LAYERS.find((l) => l.key === layer)!)}{layer === "extent" ? ` · ${shownYear}` : ""}
+            {layer === "extent" && shownYear > gmwLast && (provisional(shownYear) ? " (provisional, one dry season)" : " (Sentinel-2-updated)")}
+          </p>
           <div className="flex flex-wrap items-center gap-4 text-sm text-muted">
             {LEGENDS[layer].map((l) => (
               <span key={l.label} className="flex items-center gap-1.5">
@@ -212,8 +226,10 @@ export default function MapPage() {
       </div>
 
       <p className="text-xs text-muted">
-        Sources: Global Mangrove Watch v3 (Bunting et al. 2022) via Earth Engine; risk model trained on GMW change
-        2007–2019 (see Model). Pixels are 30 m; outlines show the mapped regions. Country borders from LSIB (approximate).
+        Sources: Global Mangrove Watch v3 (Bunting et al. 2022) via Earth Engine to {gmwLast}; after that the {gmwLast} map
+        minus loss seen by Sentinel-2 (dry-season NDVI, Cloud Score+), which tracks loss only, not new mangrove (* = provisional).
+        Risk model trained on GMW change 2007–2019 and run on the latest map (see Model). Pixels are 30 m; outlines show
+        the mapped regions. Country borders from LSIB (approximate).
       </p>
     </div>
   );

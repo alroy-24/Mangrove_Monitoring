@@ -39,6 +39,8 @@ export type RiskZone = { count: number; pct: number; area_ha: number };
 export type FeatureImportance = { feature: string; key: string; importance: number; mean_abs_shap?: number };
 
 // ── Real data: GMW v3 history + loss-risk models across India's mangrove belts ──
+// Map years after `gmw_last_year` (2020) are GMW 2020 minus Sentinel-2-observed loss: loss only, no gains
+// (gain_ha is null for those periods), and the last year is provisional. `year_sources` labels each year.
 
 export type ModelScore = {
   roc_auc: number;
@@ -51,7 +53,9 @@ export type ModelScore = {
   lost_ha: number;
 };
 
-export type GmwChange = { period: string; loss_ha: number; gain_ha: number; persistent_share?: number | null };
+export type GmwChange = {
+  period: string; loss_ha: number; gain_ha: number | null; persistent_share?: number | null; source?: string;
+};
 export type LostTo = { total_ha: number; built_ha: number; water_ha: number; other_ha: number };
 export type RestorationSummary = {
   candidate_ha: number; high_ha: number; medium_ha: number; n_sites: number;
@@ -115,6 +119,7 @@ export type BeltSummary = {
   n_train_lost: number;
   gmw_area_ha: Record<string, number>;
   gmw_change: GmwChange[];
+  year_sources?: Record<string, string>;
   lost_to: LostTo;
   restoration: RestorationSummary;
   results: Record<string, ModelScore | null>;
@@ -131,6 +136,7 @@ export type BeltSummary = {
   backtests: Backtest[];
   driver_curves: Record<string, CurveBin[]>;
   explain: { features: string[]; labels: Record<string, string>; prior_logit_shift: number };
+  forecast_2020?: { from_year: number; to_year: number; expected_loss_ha: number };
   forecast: {
     from_year: number;
     to_year: number;
@@ -146,7 +152,7 @@ export type BeltSummary = {
 export type IndexTile = {
   slug: string; name: string;
   lat_bounds: [number, number]; lng_bounds: [number, number];
-  grid_shape: [number, number]; area_2020_ha: number;
+  grid_shape: [number, number]; area_2020_ha: number; area_last_ha?: number;
 };
 
 export type IndexBelt = {
@@ -156,6 +162,7 @@ export type IndexBelt = {
   coast: string;
   area_ha: Record<string, number>;
   mean_yearly_loss_ha: number | null;
+  mean_yearly_loss_s2_ha?: number | null;
   roc_auc: number | null;
   loss_caught_top10pct: number | null;
   unseen_tile_auc: number | null;
@@ -174,6 +181,9 @@ export type RealIndex = {
   generated_at: string;
   years: number[];
   last_year: number;
+  gmw_last_year?: number;
+  year_sources?: Record<string, string>;
+  forecast?: { from_year: number; to_year: number };
   belts: IndexBelt[];
   totals: {
     area_ha: Record<string, number>;
@@ -212,6 +222,7 @@ export type ZoneReport = {
   carbon_stock_tco2: number;
   annual_value_inr: number;
   forecast: string;
+  year_sources?: Record<string, string>;
 };
 
 export type PredictResult = {
@@ -249,6 +260,8 @@ export type RealAnalytics = {
   economic: Record<string, EconomicYear>;
   net_change_ha: number;
   carbon_lost_tco2: number;
+  year_sources?: Record<string, string>;
+  gmw_last_year?: number;
   constants: {
     carbon_stock_tc_per_ha: number; co2_per_tc: number; seq_rate_tco2_per_ha_yr: number;
     carbon_price_inr_per_tco2: number; esv_inr_per_ha_yr: Record<string, number>; esv_total_inr_per_ha_yr: number;
@@ -285,6 +298,24 @@ export type SentinelValidation = {
   tiles: { slug: string; name: string; green_2020_px: number; gmw_2020_px: number;
            observed_loss_ha_by_year: Record<string, number>; observed_loss_ha_total: number }[];
 };
+export type DriftFeature = {
+  key: string; feature: string; train_median: number; median_2020: number;
+  psi_2018: number; psi_2020: number; status_2020: "stable" | "moderate" | "large";
+};
+export type DriftCheck = {
+  generated_at: string;
+  belt: string;
+  method: string;
+  input_drift: { features: DriftFeature[]; n_large: number; n_moderate: number; max_psi_2020: number; max_feature: string };
+  skill_by_year: { year: number; years_after_forecast: number; n_pixels: number; n_lost: number;
+                   forecast_auc: number | null; edge_rule_auc: number | null }[];
+  landscape: { year: number; share_green: number | null; share_with_clear_view: number }[];
+  refresh?: { made_in: number; scored_on: number; n_pixels: number; n_lost: number;
+              refreshed_auc: number | null; forecast_2020_auc: number | null;
+              refreshed_expected_ha?: number; forecast_2020_expected_ha?: number; observed_ha?: number }[];
+  current_inputs?: { features: DriftFeature[]; n_large: number; n_moderate: number };
+};
+
 /** Overlays also come pooled to 240 m (`_lo`) for zoomed-out views, where 30 m creeks would vanish. */
 export type OverlayFile = OverlayName | `${OverlayName}_lo`;
 
@@ -293,6 +324,7 @@ export const real = {
   belt:      (belt: string) => get<BeltSummary>(`/api/real/belts/${belt}`),
   national:  () => get<National>("/api/real/national"),
   sentinel:  (belt: string) => get<SentinelValidation>(`/api/real/belts/${belt}/sentinel`),
+  drift:     (belt: string) => get<DriftCheck>(`/api/real/belts/${belt}/drift`),
   pixel:     (lat: number, lng: number) => get<PixelInfo>(`/api/real/pixel?lat=${lat}&lng=${lng}`),
   zoneQuery: (b: ZoneBounds) => post<ZoneReport>("/api/real/zone-query", b),
   predict:   (belt: string, features: Record<string, number>) => post<PredictResult>("/api/real/predict", { belt, features }),

@@ -38,7 +38,7 @@ export default function ZoneReport({ report, loading, error, onClose }: {
       {report && !loading && (
         <div className="space-y-5">
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
-            <Kpi label="Mangrove (2020)" value={fmtHa(report.area_ha)} sub={`${fmtInt(report.total_pixels)} pixels of 30 m`} />
+            <Kpi label={`Mangrove (${report.forecast.slice(0, 4)})`} value={fmtHa(report.area_ha)} sub={`${fmtInt(report.total_pixels)} pixels of 30 m`} />
             <Kpi label="Dominant risk" value={report.dominant_risk} valueClass={RISK_TEXT[report.dominant_risk]}
                  sub={`mean ${(report.mean_risk * 100).toFixed(2)}% / yr`} />
             <Kpi label="Expected loss" value={`${report.expected_loss_ha.toFixed(1)} ha`} sub="in the forecast year" />
@@ -69,7 +69,7 @@ export default function ZoneReport({ report, loading, error, onClose }: {
                 : <p className="text-sm text-muted">No mangrove in this zone.</p>}
             </div>
             <div>
-              <p className="label mb-2">Mangrove area in this zone, 1996–2020 (GMW)</p>
+              <p className="label mb-2">Mangrove area in this zone (GMW to 2020, then Sentinel-2-updated)</p>
               <ResponsiveContainer width="100%" height={190}>
                 <LineChart data={history} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                   <CartesianGrid stroke="#EEF2F6" vertical={false} />
