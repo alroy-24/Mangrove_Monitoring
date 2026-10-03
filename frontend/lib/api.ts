@@ -384,6 +384,7 @@ export type Sensor = "Sentinel-2" | "Sentinel-1";
 export type LiveAlert = {
   id: number;
   source: string;
+  region: string | null;        // regions.py tile slug (real data); null for simulation
   status: AlertStatus;
   detected_by: Sensor;
   confirmed_by: Sensor | null;
@@ -428,16 +429,22 @@ export type Evidence = {
   hints: EvidenceHint[];
 };
 
-export type RiskCheckGroup = { n: number; mean_risk?: number; share_medium_or_high?: number; lift?: number | null };
+export type RiskCheckGroup = {
+  n: number; mean_risk?: number; share_medium_or_high?: number;
+  expected_share?: number;      // share if the same alerts fell at random in their own regions
+  lift?: number | null;
+};
 export type RiskCheck = {
-  tile: string;
-  background: { mean_risk: number; share: Record<RiskZoneName, number> };
+  tile: string | null;
+  tiles: string[];
+  background: { mean_risk: number; share: Record<RiskZoneName, number>; mangrove_px: number };
   groups: Record<"confirmed_or_verified" | "pending" | "expired" | "false_alarm", RiskCheckGroup>;
   note: string;
 };
 
 export type LiveScene = {
   id: number;
+  region: string | null;
   sensor: Sensor;
   acquired: string;
   cloud_pct: number;
@@ -448,10 +455,34 @@ export type LiveScene = {
 
 export type LiveMode = "simulation" | "earth_engine";
 
+export type LiveRegionState = "preparing" | "waiting" | "error" | "backfill" | "up_to_date";
+export type LiveRegion = {
+  slug: string;
+  name: string;
+  belt: string;
+  belt_name: string;
+  state: string;                // Indian state, e.g. "Maharashtra"
+  resolution_m: number;
+  mangrove_area_ha: number | null;
+  bounds: ZoneBounds;
+  status: LiveRegionState;
+  error: string | null;
+  passes_processed: number;
+  passes_total: number;
+  data_date: string | null;
+  next_pass: Record<Sensor, string | null>;
+  baseline_ready: Record<Sensor, boolean>;
+  s1_orbit: string | null;
+  saved_at: string | null;
+  counts: Record<AlertStatus, number>;
+};
+
 export type LiveStatus = {
   mode: LiveMode;
   available_modes: LiveMode[];
   region: { name: string; resolution_m: number | null; mangrove_area_ha: number | null };
+  regions: LiveRegion[];        // real data: every tracked region (empty in simulation)
+  preparing_region: string | null;
   running: boolean;
   preparing: boolean;
   caught_up: boolean;
@@ -497,11 +528,14 @@ export const live = {
   start:   (seconds_per_pass: number) => post<LiveStatus>("/api/live/start", { seconds_per_pass }),
   pause:   () => post<LiveStatus>("/api/live/pause", {}),
   reset:   (mode?: LiveMode) => post<LiveStatus>("/api/live/reset", mode ? { mode } : {}),
-  alerts:  (limit = 500) => get<{ alerts: LiveAlert[] }>(`/api/live/alerts?limit=${limit}`),
+  // active: leave out expired alerts (hidden on the Live page; their count comes with the status)
+  alerts:  (limit = 3000, active = true) => get<{ alerts: LiveAlert[] }>(`/api/live/alerts?limit=${limit}&active=${active}`),
   alert:   (id: number) => get<LiveAlert>(`/api/live/alerts/${id}`),
   evidence: (id: number) => get<Evidence>(`/api/live/alerts/${id}/evidence`),
-  riskCheck: () => get<RiskCheck>("/api/live/risk-check"),
-  scenes:  (limit = 12) => get<{ scenes: LiveScene[] }>(`/api/live/scenes?limit=${limit}`),
+  riskCheck: (region?: string | null) =>
+    get<RiskCheck>(`/api/live/risk-check${region ? `?region=${encodeURIComponent(region)}` : ""}`),
+  scenes:  (limit = 12, region?: string | null) =>
+    get<{ scenes: LiveScene[] }>(`/api/live/scenes?limit=${limit}${region ? `&region=${encodeURIComponent(region)}` : ""}`),
   review:  (id: number, verdict: "verified" | "false_alarm", note?: string) =>
     post<LiveAlert>(`/api/live/alerts/${id}/review`, { verdict, note }),
   telegram:   () => get<TelegramStatus>("/api/live/telegram"),

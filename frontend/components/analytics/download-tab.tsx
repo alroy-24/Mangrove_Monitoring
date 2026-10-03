@@ -14,7 +14,7 @@ function save(name: string, text: string, type: string) {
   URL.revokeObjectURL(a.href);
 }
 
-const ALERT_COLS = ["id", "status", "source", "lat", "lng", "area_ha", "confidence", "detected_by", "first_detected",
+const ALERT_COLS = ["id", "status", "source", "region", "lat", "lng", "area_ha", "confidence", "detected_by", "first_detected",
                     "confirmed_by", "confirmed_at", "reviewed_at", "review_note"] as const;
 
 function alertsCsv(alerts: LiveAlert[]) {
@@ -40,7 +40,7 @@ export default function DownloadTab() {
   const { data: index } = useApi(real.index);
 
   async function exportAlerts(kind: "csv" | "geojson") {
-    const { alerts } = await live.alerts(1000);
+    const { alerts } = await live.alerts(5000);
     const real_ = alerts.filter((a) => a.status !== "expired");
     if (kind === "csv") save("mangrove_live_alerts.csv", alertsCsv(real_), "text/csv");
     else save("mangrove_live_alerts.geojson", alertsGeoJson(real_), "application/geo+json");

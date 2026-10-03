@@ -21,6 +21,9 @@ Defaults were tuned on 5 months of real Sentinel-1/2 passes over the
 Mumbai–Thane creeks with 30 synthetic clearings injected: z>2, min 7 px at
 30 m, persist 0.5 → 26/30 clearings confirmed, 11 unexplained confirmations
 (an upper bound on false alarms) versus 624 with a plain threshold.
+
+Only the mangrove pixels are stored (about 5% of a region's box), as flat
+vectors in the order of `_idx`; clustering scatters them back onto the grid.
 """
 
 import warnings
@@ -32,7 +35,7 @@ from scipy.ndimage import label, find_objects
 
 EIGHT_CONNECTED = np.ones((3, 3), dtype=bool)
 MAD_TO_SIGMA = 1.4826
-STRIP_ROWS = 128        # rows per strip in the baseline comparison (bounds temp memory)
+CHUNK = 1 << 18         # pixels per chunk in the baseline comparison (bounds temp memory)
 
 
 @dataclass
@@ -46,7 +49,8 @@ class DetectionEvent:
 
 @dataclass
 class _Track:
-    pixels: np.ndarray
+    pixels: np.ndarray        # flat indices on the full grid (what events report)
+    pos: np.ndarray = None    # the same pixels as positions in the detector's mangrove vectors
     observations: int = 1
     misses: int = 0
     drops: list = field(default_factory=list)
@@ -58,7 +62,6 @@ class LossDetector:
                  persist_frac: float = 0.5, baseline_len: int = 6, min_baseline: int = 3,
                  expire_after: int = 2, min_pixels: int = 1):
         self.shape          = mangrove_mask.shape
-        self.monitored      = mangrove_mask.astype(bool).copy()
         self.drop_threshold = drop_threshold
         self.z_threshold    = z_threshold
         self.spread_floor   = spread_floor
@@ -68,10 +71,30 @@ class LossDetector:
         self.expire_after   = expire_after
         self.baseline_len   = baseline_len
 
-        self._history: dict = {}                       # sensor -> deque of arrays
-        self._owner  = np.zeros(self.shape, dtype=np.int32)  # pixel -> track id (0 = none)
+        # Every per-pixel array below is a vector over the mangrove pixels, in the order of _idx.
+        self._idx    = np.flatnonzero(mangrove_mask)               # flat grid index of each watched pixel
+        self.monitored = np.ones(len(self._idx), dtype=bool)       # False once a loss there is confirmed
+        self._history: dict = {}                                   # sensor -> deque of vectors
+        self._owner  = np.zeros(len(self._idx), dtype=np.int32)    # pixel -> track id (0 = none)
         self._tracks: dict = {}
         self._next_id = 1
+
+    def __setstate__(self, state):
+        """Saved state from before compact storage held full-grid arrays: convert it."""
+        if "_idx" not in state:
+            idx = np.flatnonzero(state["monitored"])   # confirmed-loss pixels are never used again
+            state["_history"] = {s: deque((a.ravel()[idx] for a in h), maxlen=h.maxlen)
+                                 for s, h in state["_history"].items()}
+            state["_owner"] = state["_owner"].ravel()[idx]
+            state["monitored"] = np.ones(len(idx), dtype=bool)
+            state["_idx"] = idx
+            for tr in state["_tracks"].values():       # open tracks lie on monitored pixels
+                tr.pos = np.searchsorted(idx, tr.pixels)
+        self.__dict__.update(state)
+
+    @property
+    def n_pixels(self) -> int:
+        return len(self._idx)
 
     def baseline_ready(self, sensor: str) -> bool:
         return len(self._history.get(sensor, ())) >= self.min_baseline
@@ -79,45 +102,47 @@ class LossDetector:
     def process(self, sensor: str, veg: np.ndarray) -> list:
         """
         veg: vegetation signal for this pass (NDVI for optical, normalised VH
-        backscatter for radar), NaN where the pixel is not observed (cloud).
+        backscatter for radar) on the full grid, NaN where the pixel is not
+        observed (cloud).
         """
+        v = veg.ravel()[self._idx]
         hist = self._history.setdefault(sensor, deque(maxlen=self.baseline_len))
         events = []
 
         if len(hist) >= self.min_baseline:
-            low, drop, valid = self._compare(hist, veg)
+            low, drop, valid = self._compare(hist, v)
             events = self._recheck_tracks(low, drop, valid)
             events += self._open_tracks(low & self.monitored & (self._owner == 0), drop)
 
         # float16 halves the history's memory (~0.001 resolution at NDVI ≈ 1,
         # far below the 0.2 detection threshold); NaN (cloud) is preserved.
-        hist.append(veg.astype(np.float16))
+        hist.append(v.astype(np.float16))
         return events
 
-    def _compare(self, hist, veg):
+    def _compare(self, hist, v):
         """
-        Baseline/variability comparison, computed in strips of rows so the
-        temporary stacks stay a few MB instead of several full-grid copies.
+        Baseline/variability comparison, computed in chunks of pixels so the
+        temporary stacks stay a few MB.
         """
-        h = self.shape[0]
-        low = np.zeros(self.shape, dtype=bool)
-        valid = np.zeros(self.shape, dtype=bool)
-        drop = np.zeros(self.shape, dtype=np.float32)
+        n = len(v)
+        low = np.zeros(n, dtype=bool)
+        valid = np.zeros(n, dtype=bool)
+        drop = np.zeros(n, dtype=np.float32)
         with warnings.catch_warnings():
             # "All-NaN slice": pixels clouded in every baseline pass
             warnings.simplefilter("ignore", RuntimeWarning)
-            for r0 in range(0, h, STRIP_ROWS):
-                rows = slice(r0, min(r0 + STRIP_ROWS, h))
-                stack = np.stack([a[rows] for a in hist]).astype(np.float32)
+            for c0 in range(0, n, CHUNK):
+                part = slice(c0, min(c0 + CHUNK, n))
+                stack = np.stack([a[part] for a in hist]).astype(np.float32)
                 baseline = np.nanmedian(stack, axis=0)
                 spread = np.nanmedian(np.abs(stack - baseline), axis=0) * MAD_TO_SIGMA
                 spread = np.maximum(np.nan_to_num(spread, nan=self.spread_floor), self.spread_floor)
-                v = veg[rows]
-                ok = ~np.isnan(v) & ~np.isnan(baseline)
-                d = np.where(ok, baseline - v, 0.0)
-                valid[rows] = ok
-                drop[rows] = d
-                low[rows] = ok & (d > self.drop_threshold) & (d > self.z_threshold * spread)
+                x = v[part]
+                ok = ~np.isnan(x) & ~np.isnan(baseline)
+                d = np.where(ok, baseline - x, 0.0)
+                valid[part] = ok
+                drop[part] = d
+                low[part] = ok & (d > self.drop_threshold) & (d > self.z_threshold * spread)
         return low, drop, valid
 
     # ── Track bookkeeping ────────────────────────────────────────────────────
@@ -125,14 +150,14 @@ class LossDetector:
     def _recheck_tracks(self, low, drop, valid) -> list:
         events = []
         for tid, tr in list(self._tracks.items()):
-            idx = tr.pixels
-            if valid.flat[idx].mean() < 0.5:        # mostly under cloud: no evidence either way
+            pos = tr.pos
+            if valid[pos].mean() < 0.5:             # mostly under cloud: no evidence either way
                 continue
-            if low.flat[idx].mean() >= self.persist_frac:
+            if low[pos].mean() >= self.persist_frac:
                 tr.observations += 1
-                tr.drops.append(float(drop.flat[idx].mean()))
+                tr.drops.append(float(drop[pos].mean()))
                 events.append(self._event("confirmed", tid))
-                self.monitored.flat[idx] = False    # confirmed loss: stop monitoring
+                self.monitored[pos] = False         # confirmed loss: stop monitoring
                 self._release(tid)
             else:
                 tr.misses += 1
@@ -142,9 +167,13 @@ class LossDetector:
         return events
 
     def _open_tracks(self, fresh, drop) -> list:
+        if not fresh.any():
+            return []
         events = []
         w = self.shape[1]
-        clusters, _ = label(fresh, structure=EIGHT_CONNECTED)
+        grid = np.zeros(self.shape, dtype=bool)
+        grid.flat[self._idx[fresh]] = True
+        clusters, _ = label(grid, structure=EIGHT_CONNECTED)
         # Work inside each cluster's bounding box so cost scales with cluster
         # size, not grid size (real grids are millions of pixels).
         for c, sl in enumerate(find_objects(clusters), start=1):
@@ -155,15 +184,16 @@ class LossDetector:
                 continue                            # isolated speckle
             rr, cc = np.nonzero(local)
             idx = (rr + sl[0].start) * w + (cc + sl[1].start)
+            pos = np.searchsorted(self._idx, idx)
             tid = self._next_id
             self._next_id += 1
-            self._tracks[tid] = _Track(pixels=idx, drops=[float(drop.flat[idx].mean())])
-            self._owner.flat[idx] = tid
+            self._tracks[tid] = _Track(pixels=idx, pos=pos, drops=[float(drop[pos].mean())])
+            self._owner[pos] = tid
             events.append(self._event("new", tid))
         return events
 
     def _release(self, tid: int):
-        self._owner.flat[self._tracks[tid].pixels] = 0
+        self._owner[self._tracks[tid].pos] = 0
         del self._tracks[tid]
 
     def _event(self, kind: str, tid: int) -> DetectionEvent:

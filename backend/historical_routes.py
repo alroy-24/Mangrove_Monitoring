@@ -491,5 +491,5 @@ def tile_risk_distribution(slug: str) -> Optional[dict]:
     th = belt_summary(t.belt)["forecast"]["thresholds"]
     z = (risk >= th["medium"]).astype(int) + (risk >= th["high"]).astype(int)
     n = max(1, len(risk))
-    return {"mean_risk": round(float(risk.mean()), 4),
+    return {"mean_risk": round(float(risk.mean()), 4), "mangrove_px": int(len(risk)),
             "share": {name: round(float((z == k).sum()) / n, 4) for k, name in enumerate(ZONE_NAMES)}}

@@ -53,6 +53,9 @@ const EN: Dict = {
   "live.zone_test": "Send test", "live.zone_delete": "Delete", "live.zone_linked": "Telegram",
   "live.zone_unlinked": "Not linked to Telegram yet", "live.zone_messages": "Messages in",
   "live.pass_log": "Satellite passes", "live.region": "Monitored region",
+  "live.regions": "Monitored regions", "live.all_regions": "All regions",
+  "rstate.preparing": "Setting up", "rstate.waiting": "Waiting", "rstate.error": "Error",
+  "rstate.backfill": "Building baseline", "rstate.up_to_date": "Up to date",
 
   "status.pending": "Pending", "status.confirmed": "Confirmed", "status.verified": "Verified",
   "status.false_alarm": "False alarm", "status.expired": "Expired",
@@ -122,6 +125,9 @@ const MR: Dict = {
   "live.zone_test": "चाचणी संदेश", "live.zone_delete": "हटवा", "live.zone_linked": "टेलिग्राम",
   "live.zone_unlinked": "अद्याप टेलिग्रामशी जोडलेले नाही", "live.zone_messages": "संदेशांची भाषा",
   "live.pass_log": "उपग्रह फेऱ्या", "live.region": "निरीक्षण क्षेत्र",
+  "live.regions": "निरीक्षण क्षेत्रे", "live.all_regions": "सर्व क्षेत्रे",
+  "rstate.preparing": "तयारी सुरू", "rstate.waiting": "प्रतीक्षेत", "rstate.error": "त्रुटी",
+  "rstate.backfill": "आधाररेषा तयार होत आहे", "rstate.up_to_date": "अद्ययावत",
 
   "status.pending": "प्रलंबित", "status.confirmed": "निश्चित", "status.verified": "पडताळलेले",
   "status.false_alarm": "खोटी सूचना", "status.expired": "कालबाह्य",
@@ -191,6 +197,9 @@ const HI: Dict = {
   "live.zone_test": "परीक्षण संदेश", "live.zone_delete": "हटाएँ", "live.zone_linked": "टेलीग्राम",
   "live.zone_unlinked": "अभी टेलीग्राम से नहीं जुड़ा", "live.zone_messages": "संदेशों की भाषा",
   "live.pass_log": "उपग्रह पास", "live.region": "निगरानी क्षेत्र",
+  "live.regions": "निगरानी क्षेत्र", "live.all_regions": "सभी क्षेत्र",
+  "rstate.preparing": "तैयारी जारी", "rstate.waiting": "प्रतीक्षा में", "rstate.error": "त्रुटि",
+  "rstate.backfill": "आधार-रेखा बन रही है", "rstate.up_to_date": "अद्यतन",
 
   "status.pending": "लंबित", "status.confirmed": "पुष्ट", "status.verified": "सत्यापित",
   "status.false_alarm": "गलत चेतावनी", "status.expired": "समाप्त",

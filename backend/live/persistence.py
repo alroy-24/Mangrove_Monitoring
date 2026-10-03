@@ -1,6 +1,7 @@
 """
 Saved state for real-data tracking, so a backend restart resumes where it
-left off instead of wiping alerts and re-downloading the backfill.
+left off instead of wiping alerts and re-downloading the backfill. One file
+per tracked region (live_state/<slug>.pkl).
 
 The whole Session (detector baselines + tracks, source queue, track→alert map)
 is pickled, with the SQLite high-water marks at that moment. Writes go to a
@@ -40,8 +41,9 @@ class StateFile:
         os.replace(tmp, self.path)
         return saved_at
 
-    def load(self, region_config: dict):
-        """Snapshot dict, or None if missing, unreadable or for a different region."""
+    def load(self, region_config: dict = None):
+        """Snapshot dict, or None if missing, unreadable or for a different region
+        (region_config=None skips the region check)."""
         if not self.path.exists():
             return None
         try:
@@ -50,7 +52,8 @@ class StateFile:
         except Exception:
             logger.exception("Saved live state unreadable; starting fresh")
             return None
-        if snapshot.get("version") != STATE_VERSION or snapshot.get("region_config") != region_config:
+        if snapshot.get("version") != STATE_VERSION or (
+                region_config is not None and snapshot.get("region_config") != region_config):
             logger.info("Saved live state is for a different region/version; starting fresh")
             return None
         return snapshot

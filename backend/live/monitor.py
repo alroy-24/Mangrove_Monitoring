@@ -4,11 +4,15 @@ scenes/alerts, and fans events out to Server-Sent-Event subscribers.
 
 Two data sources, switchable at reset:
   simulation    synthetic passes over the Konkan pilot grid (always available)
-  earth_engine  real Sentinel-1/2 passes from Google Earth Engine over
-                config.LIVE_REGION (needs EE_PROJECT and `earthengine authenticate`)
+  earth_engine  real Sentinel-1/2 passes from Google Earth Engine over every
+                region in config.LIVE_REGIONS (needs EE_PROJECT and
+                `earthengine authenticate`)
 
-The Earth Engine source first backfills recent history to build the baseline,
-then polls for new passes every config.LIVE_POLL_HOURS.
+Each real-data region has its own session (grid, source, detector) and its own
+saved state. A new region first backfills recent history to build its
+baseline; passes from all regions are processed oldest first, then every
+region is polled for new passes every config.LIVE_POLL_HOURS. A region whose
+Earth Engine request fails is skipped until the next poll; the others go on.
 """
 
 import asyncio
@@ -19,12 +23,13 @@ from pathlib import Path
 import numpy as np
 
 import config
+import regions
 from realtime import AnalysisGrid, LossDetector, SimulatedSceneSource
 from realtime.simulator import SENTINEL_1, SENTINEL_2
 from utils.gmw_loader import RealisticMangroveGenerator
 
 from .persistence import StateFile
-from .store import AlertStore, _now
+from .store import ALERT_STATUSES, AlertStore, _now
 
 logger = logging.getLogger("mangrove_api.live")
 
@@ -32,7 +37,8 @@ SIMULATION   = "simulation"
 EARTH_ENGINE = "earth_engine"
 SENSORS = (SENTINEL_2, SENTINEL_1)
 REVIEWED = ("verified", "false_alarm")
-SAVE_EVERY_PASSES = 10    # during the backfill; also saved whenever tracking catches up or stops
+SAVE_EVERY_PASSES = 10    # per region during the backfill; also saved whenever tracking catches up or stops
+LEGACY_STATE = "earth_engine.pkl"   # single-region saved state from before multi-region tracking
 
 
 def _confidence(mean_drop: float, observations: int) -> float:
@@ -42,11 +48,26 @@ def _confidence(mean_drop: float, observations: int) -> float:
     return round(min(0.99, 0.55 + 0.35 * strength + 0.05 * (observations - 2)), 2)
 
 
-class Session:
-    """One run of one data source: grid, source, detector and track bookkeeping."""
+def _region_info(slug: str) -> dict:
+    t = regions.tile(slug)
+    belt = regions.BELT_BY_KEY[t["belt"]]
+    return {"slug": slug, "name": t["name"], "belt": t["belt"], "belt_name": belt["name"],
+            "state": belt["state"], "resolution_m": t["resolution_m"]}
 
-    def __init__(self, mode: str, grid: AnalysisGrid, source, mask: np.ndarray, region: dict, **detector_kwargs):
+
+def _tile_bounds(slug: str) -> dict:
+    t = regions.tile(slug)
+    return {"lat_min": t["lat_bounds"][0], "lat_max": t["lat_bounds"][1],
+            "lng_min": t["lng_bounds"][0], "lng_max": t["lng_bounds"][1]}
+
+
+class Session:
+    """One run of one data source over one region: grid, source, detector and track bookkeeping."""
+
+    def __init__(self, mode: str, grid: AnalysisGrid, source, mask: np.ndarray, region: dict,
+                 slug: str = None, **detector_kwargs):
         self.mode = mode
+        self.slug = slug                 # regions.py tile (real data only)
         self.grid = grid
         self.source = source
         self.detector = LossDetector(mask, **detector_kwargs)
@@ -69,66 +90,141 @@ def _simulation_session(project_dir: Path) -> Session:
     return Session(SIMULATION, grid, SimulatedSceneSource(mask), mask, region)
 
 
-def _earth_engine_session(project_dir: Path, ee_project: str) -> Session:
+def _pipeline_mask(tile: dict, grid: AnalysisGrid):
+    """GMW 2020 from the real-data pipeline's cache (India side only on border tiles), if downloaded."""
+    try:
+        from historical.store import TileStore
+        store = TileStore(tile)
+        if not store.has("gmw_2020") or (tile["border"] and not store.has("india")):
+            return None
+        mask = store.get("gmw_2020").astype(bool)
+        if tile["border"]:
+            mask &= store.get("india").astype(bool)
+    except Exception:
+        logger.exception("Reading the cached mangrove map for %s failed", tile["slug"])
+        return None
+    return mask.astype(np.uint8) if mask.shape == grid.shape else None
+
+
+def _earth_engine_session(project_dir: Path, ee_project: str, slug: str) -> Session:
     from realtime import gee_source
 
-    r = config.LIVE_REGION
+    t = regions.tile(slug)
     gee_source.initialize(ee_project)
-    grid = AnalysisGrid.from_resolution(r["lat_bounds"], r["lng_bounds"], r["resolution_m"])
+    grid = AnalysisGrid.from_resolution(t["lat_bounds"], t["lng_bounds"], t["resolution_m"])
     source = gee_source.EarthEngineSceneSource(grid, start=date.today() - timedelta(days=config.LIVE_BACKFILL_DAYS))
-    slug = "".join(ch if ch.isalnum() else "_" for ch in r["name"].lower())
-    mask = source.mangrove_mask(project_dir / "data" / "live_cache" / f"{slug}_{r['resolution_m']}m_mask.npy")
+    mask = _pipeline_mask(t, grid)
+    if mask is not None:
+        source.use_mask(mask)
+    else:
+        mask = source.mangrove_mask(project_dir / "data" / "live_cache" / f"{slug}_{t['resolution_m']}m_mask.npy")
     source.refresh()
-    region = {"name": r["name"], "resolution_m": r["resolution_m"]}
     # min_pixels=7 at 30 m ≈ 0.6 ha (tuned on real passes; see realtime/detector.py)
-    return Session(EARTH_ENGINE, grid, source, mask, region, min_pixels=7)
+    return Session(EARTH_ENGINE, grid, source, mask, _region_info(slug), slug=slug, min_pixels=7)
 
 
 class LiveMonitor:
-    def __init__(self, store: AlertStore, project_dir: Path, state_file: StateFile,
-                 ee_project: str = None, default_mode: str = SIMULATION):
+    def __init__(self, store: AlertStore, project_dir: Path, state_dir: Path,
+                 ee_project: str = None, default_mode: str = SIMULATION, region_slugs: list = None):
         self.store = store
         self.project_dir = project_dir
         self.ee_project = ee_project
-        self._state = state_file
+        self.state_dir = state_dir
+        self.region_slugs = []
+        for slug in (region_slugs if region_slugs is not None else config.LIVE_REGIONS):
+            try:
+                regions.tile(slug)
+                if slug not in self.region_slugs:
+                    self.region_slugs.append(slug)
+            except KeyError as exc:
+                logger.error("Ignoring live region: %s", exc)
 
         self.mode = default_mode if default_mode in self.available_modes else SIMULATION
         self.seconds_per_pass = 3.0
         self.running = False
-        self.preparing = False
         self.caught_up = False
         self.last_error = None
-        self.saved_at = None
         self._task = None
         self._wake = asyncio.Event()
         self._subscribers: set = set()
         self._ee_ready = False
-        self._dirty = False          # real-data session changed since the last save
         self._resume_on_start = False
         self.on_confirmed = None     # callback(alert) — watch-zone notifications
         self.annotate = lambda alert: alert   # adds model risk / CRZ context before an alert leaves the monitor
 
+        # Real-data regions: one session and one saved state each
+        self._ee_sessions: dict = {}     # slug -> Session
+        self._saved_at: dict = {}        # slug -> ISO time of the last save
+        self._dirty: set = set()         # slugs changed since their last save
+        self._region_errors: dict = {}   # slug -> last error (cleared by the next good pass)
+        self._blocked: set = set()       # slugs skipped until the next poll after an error
+        self._preparing_region = None
+
         # Simulation is a throwaway demo: its rows never outlive the process.
         self.store.clear(SIMULATION)
 
-        # Real-data tracking resumes from its saved state, if any.
-        self._ee_session = None
-        snap = self._state.load(config.LIVE_REGION) if self.ee_project else None
-        if snap:
-            self.store.truncate_after(EARTH_ENGINE, snap["ids"])
-            self._ee_session = snap["session"]
-            self.saved_at = snap["saved_at"]
-            self._resume_on_start = snap["was_running"]
-            logger.info("Restored live state saved at %s", self.saved_at)
-        else:
-            self.store.clear(EARTH_ENGINE)
-            self._state.delete()
+        # Real-data tracking resumes from saved state, region by region.
+        if self.ee_project:
+            self._restore_saved()
 
-        self.session = _simulation_session(project_dir) if self.mode == SIMULATION else self._ee_session
+        self.session = _simulation_session(project_dir) if self.mode == SIMULATION else None
 
     @property
     def available_modes(self) -> list:
         return [SIMULATION] + ([EARTH_ENGINE] if self.ee_project else [])
+
+    @property
+    def sessions(self) -> list:
+        """Sessions of the current mode: the simulation, or every prepared real-data region."""
+        if self.mode == SIMULATION:
+            return [self.session] if self.session else []
+        return [self._ee_sessions[s] for s in self.region_slugs if s in self._ee_sessions]
+
+    # ── Saved state ──────────────────────────────────────────────────────────
+
+    def _state_file(self, slug: str) -> StateFile:
+        return StateFile(self.state_dir / f"{slug}.pkl")
+
+    def _restore_saved(self):
+        legacy = StateFile(self.state_dir / LEGACY_STATE)
+        legacy_snap = legacy.load() if legacy.path.exists() else None
+        legacy_slug = None
+        if legacy_snap:
+            legacy_slug = next((t["slug"] for t in regions.TILES
+                                if regions.live_region(t["slug"]) == legacy_snap["region_config"]), None)
+
+        for slug in self.region_slugs:
+            snap = legacy_snap if slug == legacy_slug else self._state_file(slug).load(regions.live_region(slug))
+            if not snap:
+                self.store.clear(EARTH_ENGINE, region=slug)
+                self._state_file(slug).delete()
+                continue
+            self.store.truncate_after(EARTH_ENGINE, snap["ids"], region=slug)
+            session = snap["session"]
+            session.slug = slug                               # sessions saved before multi-region lack these
+            session.region = {**_region_info(slug), "mangrove_area_ha": session.region.get("mangrove_area_ha")}
+            self._ee_sessions[slug] = session
+            self._saved_at[slug] = snap["saved_at"]
+            self._resume_on_start |= bool(snap["was_running"])
+            if slug == legacy_slug:
+                # Move it to the per-region file now (compact detector format), then drop the old file
+                self._saved_at[slug] = self._state_file(slug).save(
+                    session, regions.live_region(slug), self.store.max_ids(EARTH_ENGINE, region=slug),
+                    snap["was_running"])
+                legacy.delete()
+                logger.info("Moved saved live state of %s to the per-region format", slug)
+            logger.info("Restored live state of %s saved at %s", slug, snap["saved_at"])
+
+    async def _save(self, slug: str):
+        """Snapshot one region's session (off the event loop)."""
+        ids = self.store.max_ids(EARTH_ENGINE, region=slug)
+        self._saved_at[slug] = await asyncio.to_thread(
+            self._state_file(slug).save, self._ee_sessions[slug], regions.live_region(slug), ids, self.running)
+        self._dirty.discard(slug)
+
+    async def _save_dirty(self):
+        for slug in [s for s in self.region_slugs if s in self._dirty]:
+            await self._save(slug)
 
     # ── Pub/sub ──────────────────────────────────────────────────────────────
 
@@ -163,7 +259,7 @@ class LiveMonitor:
 
     def resume_saved(self):
         """Called at startup: continue real-data tracking if it was running when saved."""
-        if self.mode == EARTH_ENGINE and self._resume_on_start and self.session:
+        if self.mode == EARTH_ENGINE and self._resume_on_start and self._ee_sessions:
             self._resume_on_start = False
             logger.info("Resuming real-data tracking from saved state")
             self.start()
@@ -176,9 +272,9 @@ class LiveMonitor:
 
     async def reset(self, mode: str = None):
         """
-        Same mode (the Reset button): wipe that mode's alerts and saved state.
-        Different mode (switching data source): stop cleanly and switch; saved
-        real-data state is kept, so switching back resumes it.
+        Same mode (the Reset button): wipe that mode's alerts and saved state
+        (every real-data region). Different mode (switching data source): stop
+        cleanly and switch; saved real-data state is kept, so switching back resumes it.
         """
         target = mode or self.mode
         if target not in self.available_modes:
@@ -188,16 +284,16 @@ class LiveMonitor:
             await self._stop(graceful=False)     # abandons any in-flight download
             self.store.clear(target)
             if target == EARTH_ENGINE:
-                self._state.delete()
-                self._ee_session = None
-                self.saved_at = None
-                self._dirty = False
+                for slug in self.region_slugs:
+                    self._state_file(slug).delete()
+                self._ee_sessions, self._saved_at = {}, {}
+                self._dirty, self._region_errors, self._blocked = set(), {}, set()
         else:
             await self._stop(graceful=True)      # let the pass in progress finish and save
             self.store.clear(SIMULATION)
 
         self.mode = target
-        self.session = _simulation_session(self.project_dir) if target == SIMULATION else self._ee_session
+        self.session = _simulation_session(self.project_dir) if target == SIMULATION else None
         self.caught_up = False
         self.last_error = None
         self._publish("reset", self.status())
@@ -214,13 +310,6 @@ class LiveMonitor:
                 pass
             self._task = None
 
-    async def _save(self):
-        """Snapshot the real-data session (off the event loop: the file is ~150 MB)."""
-        ids = self.store.max_ids(EARTH_ENGINE)
-        self.saved_at = await asyncio.to_thread(
-            self._state.save, self._ee_session, config.LIVE_REGION, ids, self.running)
-        self._dirty = False
-
     async def _idle(self, seconds: float):
         """Sleep that pause() can cut short."""
         self._wake.clear()
@@ -229,63 +318,117 @@ class LiveMonitor:
         except asyncio.TimeoutError:
             pass
 
+    # ── Real-data regions ────────────────────────────────────────────────────
+
+    async def _prepare_regions(self):
+        """Create sessions for regions that have none yet (first run, a newly added region, or a failed start)."""
+        if not self._ee_ready:
+            from realtime import gee_source
+            await asyncio.to_thread(gee_source.initialize, self.ee_project)
+            self._ee_ready = True
+        for slug in self.region_slugs:
+            if slug in self._ee_sessions or not self.running:
+                continue
+            self._preparing_region = slug
+            self._publish("status", self.status())
+            try:
+                session = await asyncio.to_thread(_earth_engine_session, self.project_dir, self.ee_project, slug)
+            except Exception as exc:
+                logger.exception("Starting live region %s failed", slug)
+                self._region_errors[slug] = f"{type(exc).__name__}: {exc}"
+                continue
+            finally:
+                self._preparing_region = None
+            self._region_errors.pop(slug, None)
+            self._ee_sessions[slug] = session
+            self._dirty.add(slug)
+            logger.info("Live region %s ready: %d passes to process", slug, session.source.total)
+
+    async def _refresh_all(self):
+        """Queue new passes in every region; a region that fails waits for the next poll."""
+        for session in self.sessions:
+            try:
+                await asyncio.to_thread(session.source.refresh)
+            except Exception as exc:
+                logger.exception("Checking for new passes in %s failed", session.slug)
+                self._region_errors[session.slug] = f"{type(exc).__name__}: {exc}"
+                self._blocked.add(session.slug)
+
+    def _next_session(self):
+        """The session whose next queued pass is the oldest (real data), or the simulation."""
+        if self.mode == SIMULATION:
+            return self.session
+        waiting = [(s.source.peek(), i, s) for i, s in enumerate(self.sessions)
+                   if s.slug not in self._blocked and s.source.peek() is not None]
+        return min(waiting)[2] if waiting else None
+
+    # ── Run loop ─────────────────────────────────────────────────────────────
+
     async def _run(self):
         real = self.mode == EARTH_ENGINE
         cancelled = False
         try:
-            if real and not (self._ee_ready and self.session):
-                self.preparing = True
-                self._publish("status", self.status())
-                if self.session is None:
-                    self.session = await asyncio.to_thread(_earth_engine_session, self.project_dir, self.ee_project)
-                    self._ee_session = self.session
-                else:                                   # restored from saved state
-                    from realtime import gee_source
-                    await asyncio.to_thread(gee_source.initialize, self.ee_project)
-                self._ee_ready = True
-                self.preparing = False
-
-            if self.session.source.continuous:
+            if real:
+                self._blocked = set()
+                await self._prepare_regions()
                 # pick up passes that arrived while stopped, instead of idling a full poll interval first
-                await asyncio.to_thread(self.session.source.refresh)
+                await self._refresh_all()
 
             while self.running:
-                session = self.session
-                scene = await asyncio.to_thread(session.source.next_scene)
-                if scene is None:
-                    if not session.source.continuous:
+                session = self._next_session()
+                if session is None:
+                    if not real:
                         self.running = False
                         break
                     self.caught_up = True
-                    if real and self._dirty:
-                        await self._save()
+                    await self._save_dirty()
                     self._publish("status", self.status())
                     await self._idle(config.LIVE_POLL_HOURS * 3600)
                     if self.running:
-                        await asyncio.to_thread(session.source.refresh)
+                        self._blocked = set()
+                        await self._prepare_regions()     # retries regions that failed to start
+                        await self._refresh_all()
+                    continue
+
+                try:
+                    scene = await asyncio.to_thread(session.source.next_scene)
+                except Exception as exc:
+                    if not real:
+                        raise
+                    # The pass stays queued: retried at the next poll, while other regions carry on
+                    logger.exception("Downloading a pass for %s failed", session.slug)
+                    self._region_errors[session.slug] = f"{type(exc).__name__}: {exc}"
+                    self._blocked.add(session.slug)
+                    self._publish("status", self.status())
+                    continue
+                if scene is None:
+                    if not real:                           # simulation finished
+                        self.running = False
+                        break
                     continue
 
                 self.caught_up = False
                 events = await asyncio.to_thread(session.detect, scene)
                 self._record(session, scene, events)
                 if real:
-                    self._dirty = True
+                    self._region_errors.pop(session.slug, None)
+                    self._dirty.add(session.slug)
                     if session.source.processed % SAVE_EVERY_PASSES == 0:
-                        await self._save()
+                        await self._save(session.slug)
                 else:
                     await self._idle(self.seconds_per_pass)
         except asyncio.CancelledError:
-            cancelled = True                            # reset: the session is being discarded
+            cancelled = True                            # reset: the sessions are being discarded
             raise
         except Exception as exc:
             logger.exception("Live monitor failed")
             self.last_error = f"{type(exc).__name__}: {exc}"
             self.running = False
         finally:
-            self.preparing = False
+            self._preparing_region = None
             if real and self._dirty and not cancelled:
                 try:
-                    await self._save()
+                    await self._save_dirty()
                 except Exception:
                     logger.exception("Saving live state failed")
             if self.running:
@@ -309,7 +452,7 @@ class LiveMonitor:
 
             if ev.kind == "new":
                 alert = self.store.create_alert(
-                    source=session.mode, status="pending", detected_by=scene.sensor,
+                    source=session.mode, region=session.slug, status="pending", detected_by=scene.sensor,
                     first_detected=acquired, **common)
                 session.track_alert[ev.track_id] = alert["id"]
                 new_alerts += 1
@@ -337,7 +480,7 @@ class LiveMonitor:
             self._publish("alert", self._annotated(alert))
 
         scene_row = self.store.add_scene(
-            source=session.mode, sensor=scene.sensor, acquired=acquired,
+            source=session.mode, region=session.slug, sensor=scene.sensor, acquired=acquired,
             cloud_pct=scene.cloud_pct, usable=int(scene.usable),
             new_alerts=new_alerts, confirmed=confirmed)
         self._publish("scene", {"scene": scene_row, "status": self.status()})
@@ -362,52 +505,104 @@ class LiveMonitor:
             logger.exception("Annotating alert %s failed", alert.get("id"))
             return alert
 
-    @property
-    def s1_orbit(self):
-        """Radar orbit direction the real-data tracker uses (for matching evidence imagery)."""
-        return getattr(getattr(self._ee_session, "source", None), "s1_orbit", None)
+    def s1_orbit_for(self, region: str = None):
+        """Radar orbit direction the tracker uses in a region (for matching evidence imagery)."""
+        session = self._ee_sessions.get(region) if region else None
+        return getattr(getattr(session, "source", None), "s1_orbit", None)
 
     # ── Status ───────────────────────────────────────────────────────────────
 
     @property
     def finished(self) -> bool:
-        s = self.session
+        s = self.session if self.mode == SIMULATION else None
         return bool(s and not s.source.continuous and s.source.processed >= s.source.total)
 
+    @property
+    def preparing(self) -> bool:
+        """True while the first real-data region is being set up (nothing to show yet)."""
+        return self._preparing_region is not None and not self.sessions
+
     def _bounds(self) -> dict:
-        if self.session:
-            g = self.session.grid
-            lat, lng = (g.lat_min, g.lat_max), (g.lng_min, g.lng_max)
-        elif self.mode == EARTH_ENGINE:
-            lat, lng = config.LIVE_REGION["lat_bounds"], config.LIVE_REGION["lng_bounds"]
-        else:
+        if self.mode == SIMULATION:
+            if self.session:
+                g = self.session.grid
+                return {"lat_min": g.lat_min, "lat_max": g.lat_max, "lng_min": g.lng_min, "lng_max": g.lng_max}
             lat, lng = config.LATITUDE_BOUNDS, config.LONGITUDE_BOUNDS
-        return {"lat_min": lat[0], "lat_max": lat[1], "lng_min": lng[0], "lng_max": lng[1]}
+            return {"lat_min": lat[0], "lat_max": lat[1], "lng_min": lng[0], "lng_max": lng[1]}
+        boxes = [_tile_bounds(s) for s in self.region_slugs]
+        return {"lat_min": min(b["lat_min"] for b in boxes), "lat_max": max(b["lat_max"] for b in boxes),
+                "lng_min": min(b["lng_min"] for b in boxes), "lng_max": max(b["lng_max"] for b in boxes)}
+
+    def _region_rows(self) -> list:
+        counts = self.store.counts_by_region(EARTH_ENGINE)
+        rows = []
+        for slug in self.region_slugs:
+            s = self._ee_sessions.get(slug)
+            src = s.source if s else None
+            tracking = ("preparing" if slug == self._preparing_region
+                     else "error" if slug in self._region_errors and (s is None or slug in self._blocked)
+                     else "waiting" if s is None
+                     else "backfill" if src.peek() is not None and not self.caught_up
+                     else "up_to_date")
+            rows.append({
+                **_region_info(slug),
+                "mangrove_area_ha": s.region.get("mangrove_area_ha") if s else None,
+                "bounds": _tile_bounds(slug),
+                "status": tracking,             # tracking progress ("state" is the Indian state)
+                "error": self._region_errors.get(slug),
+                "passes_processed": src.processed if src else 0,
+                "passes_total": src.total if src else 0,
+                "data_date": s.data_date.isoformat() if s and s.data_date else None,
+                "next_pass": {sn: (lambda d: d.isoformat() if d else None)(src.next_pass(sn) if src else None)
+                              for sn in SENSORS},
+                "baseline_ready": {sn: bool(s and s.detector.baseline_ready(sn)) for sn in SENSORS},
+                "s1_orbit": getattr(src, "s1_orbit", None),
+                "saved_at": self._saved_at.get(slug),
+                "counts": counts.get(slug, {st: 0 for st in ALERT_STATUSES}),
+            })
+        return rows
 
     def status(self) -> dict:
-        s = self.session
-        src = s.source if s else None
-        last_checked = getattr(src, "last_checked", None)
-        next_pass = {sn: src.next_pass(sn) if src else None for sn in SENSORS}
+        sessions = self.sessions
+        real = self.mode == EARTH_ENGINE
+        srcs = [s.source for s in sessions]
+        checked = [c for c in (getattr(src, "last_checked", None) for src in srcs) if c]
+        data_dates = [s.data_date for s in sessions if s.data_date]
+        next_pass = {}
+        for sn in SENSORS:
+            ds = [d for d in (src.next_pass(sn) for src in srcs) if d]
+            next_pass[sn] = min(ds).isoformat() if ds else None
+        if real:
+            known = [s.region["mangrove_area_ha"] for s in sessions if s.region.get("mangrove_area_ha") is not None]
+            region = (sessions[0].region if len(self.region_slugs) == 1 and sessions else
+                      {"name": f"{len(self.region_slugs)} regions" if len(self.region_slugs) != 1
+                       else _region_info(self.region_slugs[0])["name"],
+                       "resolution_m": 30, "mangrove_area_ha": round(sum(known), 1) if known else None})
+        else:
+            region = sessions[0].region if sessions else {"name": config.STUDY_AREA, "resolution_m": None,
+                                                          "mangrove_area_ha": None}
+        saved = [v for v in self._saved_at.values() if v]
         return {
             "mode": self.mode,
             "available_modes": self.available_modes,
-            "region": s.region if s else {"name": config.LIVE_REGION["name"], "resolution_m":
-                                          config.LIVE_REGION["resolution_m"], "mangrove_area_ha": None},
+            "region": region,
+            "regions": self._region_rows() if real else [],
+            "preparing_region": _region_info(self._preparing_region)["name"] if self._preparing_region else None,
             "running": self.running,
             "preparing": self.preparing,
             "caught_up": self.caught_up,
             "finished": self.finished,
             "last_error": self.last_error,
-            "saved_at": self.saved_at if self.mode == EARTH_ENGINE else None,
-            "last_checked": last_checked.isoformat(timespec="seconds") if last_checked else None,
+            "saved_at": max(saved) if real and saved else None,
+            "last_checked": max(checked).isoformat(timespec="seconds") if checked else None,
             "poll_hours": config.LIVE_POLL_HOURS,
-            "data_date": s.data_date.isoformat() if s and s.data_date else None,
-            "passes_processed": src.processed if src else 0,
-            "passes_total": src.total if src else 0,
+            "data_date": max(data_dates).isoformat() if data_dates else None,
+            "passes_processed": sum(src.processed for src in srcs),
+            "passes_total": sum(src.total for src in srcs),
             "seconds_per_pass": self.seconds_per_pass,
-            "next_pass": {sn: d.isoformat() if d else None for sn, d in next_pass.items()},
-            "baseline_ready": {sn: bool(s and s.detector.baseline_ready(sn)) for sn in SENSORS},
+            "next_pass": next_pass,
+            "baseline_ready": {sn: bool(sessions) and all(s.detector.baseline_ready(sn) for s in sessions)
+                               for sn in SENSORS},
             "counts": self.store.status_counts(self.mode),
             "evaluation": self._evaluation(),
             "bounds": self._bounds(),
@@ -415,7 +610,7 @@ class LiveMonitor:
 
     def _evaluation(self):
         """Score confirmed alerts against the simulator's ground-truth clearings."""
-        s = self.session
+        s = self.session if self.mode == SIMULATION else None
         clearings = getattr(s.source, "clearings", None) if s else None
         if clearings is None:
             return None

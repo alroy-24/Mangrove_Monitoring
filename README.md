@@ -29,7 +29,7 @@ near-real-time Sentinel-1/2 alerts with evidence imagery and Telegram notificati
 | **Forecast** | One model per belt gives every mangrove pixel its chance of being lost within a year, judged on a year, regions and belts it never saw, and against Sentinel-2 imagery after 2020. |
 | **Explanations** | Click any pixel or draw a zone: TreeSHAP shows which factors raise or lower the risk (distance to the edge, recent loss nearby, built-up land, water history, …). |
 | **Restoration** | Former mangrove that is not now built-up or open water, scored and ranked into sites (CSV export). |
-| **Live alerts** | Every Sentinel-2 (optical) and Sentinel-1 (radar) pass is compared with a rolling per-pixel baseline; confirmed losses reach Telegram. Each alert has before/after imagery, a 12-month signal history with automatic hints, a CRZ-IA note and a printable report. |
+| **Live alerts** | Six regions, one per belt (the one with the highest forecast loss), about 126,000 ha of mangrove. Every Sentinel-2 (optical) and Sentinel-1 (radar) pass is compared with a rolling per-pixel baseline; confirmed losses reach Telegram. Each alert has before/after imagery, a 12-month signal history with automatic hints, a CRZ-IA note and a printable report. |
 | **For field staff** | Live page, alert reports and Telegram messages in English, मराठी and हिंदी; optional "Ask the data" assistant. |
 
 ![Dashboard](docs/screenshots/dashboard.png)
@@ -183,7 +183,8 @@ Interactive docs at `http://localhost:8002/docs`.
 - GMW's own mapping errors become label noise; GHSL (100 m) misses small encroachments.
 - Carbon and ₹ values use literature constants per hectare; areas are measured.
 - Country borders follow LSIB approximately; small patches outside the 25 boxes are not covered.
-- Live tracking watches one region at a time (Earth Engine quota); switch with `LIVE_REGION`.
+- Live tracking watches six regions (`LIVE_REGIONS` in `backend/.env`), not all 25: each region adds Earth Engine
+  quota and backfill time. The detector was tuned on the Mumbai creeks only; false-alarm rates elsewhere are not yet measured.
 - Marathi/Hindi translations should be reviewed by native speakers.
 
 ## Deployment

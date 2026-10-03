@@ -11,7 +11,7 @@ import { BELT_COLOR } from "@/lib/belts";
 import { useApi, fmtHa } from "@/lib/use-api";
 
 const QUICK_LINKS = [
-  { href: "/live", icon: Radar, title: "Live alerts", desc: "Sentinel-1/2 passes over the Mumbai–Thane creeks, checked for new clearing every 6 hours.", color: "bg-red-50 text-danger" },
+  { href: "/live", icon: Radar, title: "Live alerts", desc: "Sentinel-1/2 passes over six regions, one per belt, checked for new clearing every 6 hours.", color: "bg-red-50 text-danger" },
   { href: "/map", icon: Map, title: "Interactive map", desc: "30 m risk, extent and change for every belt. Click a pixel to see why it is at risk.", color: "bg-blue-50 text-blue-600" },
   { href: "/changes", icon: TrendingDown, title: "Change", desc: "Gross loss and gain between Global Mangrove Watch maps, and what replaced lost mangrove.", color: "bg-accent-light text-accent" },
   { href: "/risk", icon: AlertTriangle, title: "Risk", desc: "Next-year loss forecast per belt and region, with the drivers behind high-risk pixels.", color: "bg-warning-light text-warning" },

@@ -18,6 +18,7 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS scenes (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     source       TEXT NOT NULL,
+    region       TEXT,
     sensor       TEXT NOT NULL,
     acquired     TEXT NOT NULL,
     cloud_pct    REAL NOT NULL,
@@ -29,6 +30,7 @@ CREATE TABLE IF NOT EXISTS scenes (
 CREATE TABLE IF NOT EXISTS alerts (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     source         TEXT NOT NULL,
+    region         TEXT,
     status         TEXT NOT NULL,
     detected_by    TEXT NOT NULL,
     confirmed_by   TEXT,
@@ -75,7 +77,7 @@ def _now() -> str:
 
 
 class AlertStore:
-    def __init__(self, db_path: Path):
+    def __init__(self, db_path: Path, legacy_region: str = None):
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
@@ -87,6 +89,13 @@ class AlertStore:
             if "language" not in cols:
                 self._conn.execute("ALTER TABLE watch_zones ADD COLUMN language TEXT NOT NULL DEFAULT 'en'")
                 self._conn.commit()
+            for table in ("alerts", "scenes"):
+                # Real-data rows from before multi-region tracking all came from one region
+                if "region" not in {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})")}:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN region TEXT")
+                    self._conn.execute(f"UPDATE {table} SET region = ? WHERE source = 'earth_engine'",
+                                       (legacy_region,))
+                    self._conn.commit()
 
     # ── Scenes ───────────────────────────────────────────────────────────────
 
@@ -94,9 +103,10 @@ class AlertStore:
         fields["processed_at"] = _now()
         return self._insert("scenes", fields)
 
-    def list_scenes(self, source: str, limit: int = 50) -> list:
-        return self._query("SELECT * FROM scenes WHERE source = ? ORDER BY acquired DESC, id DESC LIMIT ?",
-                           (source, limit))
+    def list_scenes(self, source: str, limit: int = 50, region: str = None) -> list:
+        where, params = _where(source, region)
+        return self._query(f"SELECT * FROM scenes {where} ORDER BY acquired DESC, id DESC LIMIT ?",
+                           (*params, limit))
 
     # ── Alerts ───────────────────────────────────────────────────────────────
 
@@ -115,18 +125,31 @@ class AlertStore:
         rows = self._query("SELECT * FROM alerts WHERE id = ?", (alert_id,))
         return rows[0] if rows else None
 
-    def list_alerts(self, source: str, status: str = None, limit: int = 200) -> list:
+    def list_alerts(self, source: str, status: str = None, limit: int = 200, region: str = None,
+                    active: bool = False) -> list:
+        """active: leave out expired alerts (most rows once tracking has run a while)."""
+        where, params = _where(source, region)
         if status:
-            return self._query("SELECT * FROM alerts WHERE source = ? AND status = ? "
-                               "ORDER BY last_seen DESC, id DESC LIMIT ?", (source, status, limit))
-        return self._query("SELECT * FROM alerts WHERE source = ? ORDER BY last_seen DESC, id DESC LIMIT ?",
-                           (source, limit))
+            where, params = where + " AND status = ?", (*params, status)
+        if active:
+            where += " AND status != 'expired'"
+        return self._query(f"SELECT * FROM alerts {where} ORDER BY last_seen DESC, id DESC LIMIT ?",
+                           (*params, limit))
 
-    def status_counts(self, source: str) -> dict:
-        rows = self._query("SELECT status, COUNT(*) AS n FROM alerts WHERE source = ? GROUP BY status", (source,))
+    def status_counts(self, source: str, region: str = None) -> dict:
+        where, params = _where(source, region)
+        rows = self._query(f"SELECT status, COUNT(*) AS n FROM alerts {where} GROUP BY status", params)
         counts = {s: 0 for s in ALERT_STATUSES}
         counts.update({r["status"]: r["n"] for r in rows})
         return counts
+
+    def counts_by_region(self, source: str) -> dict:
+        """{region: {status: n}} in one query (for the per-region status table)."""
+        out: dict = {}
+        for r in self._query("SELECT region, status, COUNT(*) AS n FROM alerts WHERE source = ? "
+                             "GROUP BY region, status", (source,)):
+            out.setdefault(r["region"], {s: 0 for s in ALERT_STATUSES})[r["status"]] = r["n"]
+        return out
 
     # ── Watch zones (kept across resets and restarts) ────────────────────────
 
@@ -172,21 +195,24 @@ class AlertStore:
             "SELECT * FROM watch_zones WHERE lat_min <= ? AND lat_max >= ? AND lng_min <= ? AND lng_max >= ?",
             (lat_max, lat_min, lng_max, lng_min))
 
-    def max_ids(self, source: str) -> dict:
-        a = self._query("SELECT COALESCE(MAX(id), 0) AS m FROM alerts WHERE source = ?", (source,))[0]["m"]
-        s = self._query("SELECT COALESCE(MAX(id), 0) AS m FROM scenes WHERE source = ?", (source,))[0]["m"]
+    def max_ids(self, source: str, region: str = None) -> dict:
+        where, params = _where(source, region)
+        a = self._query(f"SELECT COALESCE(MAX(id), 0) AS m FROM alerts {where}", params)[0]["m"]
+        s = self._query(f"SELECT COALESCE(MAX(id), 0) AS m FROM scenes {where}", params)[0]["m"]
         return {"alert": a, "scene": s}
 
-    def truncate_after(self, source: str, ids: dict):
-        """Drop rows newer than a saved snapshot; their passes are re-processed on resume."""
+    def truncate_after(self, source: str, ids: dict, region: str = None):
+        """Drop rows newer than a saved snapshot; their passes are re-processed on resume.
+        Ids are global, so with a region only that region's newer rows go."""
+        where, params = _where(source, region)
         with self._lock:
-            self._conn.execute("DELETE FROM alerts WHERE source = ? AND id > ?", (source, ids["alert"]))
-            self._conn.execute("DELETE FROM scenes WHERE source = ? AND id > ?", (source, ids["scene"]))
+            self._conn.execute(f"DELETE FROM alerts {where} AND id > ?", (*params, ids["alert"]))
+            self._conn.execute(f"DELETE FROM scenes {where} AND id > ?", (*params, ids["scene"]))
             self._conn.commit()
 
-    def clear(self, source: str = None):
-        """Delete one source's rows, or everything when source is None."""
-        where, params = ("WHERE source = ?", (source,)) if source else ("", ())
+    def clear(self, source: str = None, region: str = None):
+        """Delete one source's rows (optionally one region's), or everything when source is None."""
+        where, params = _where(source, region) if source else ("", ())
         with self._lock:
             self._conn.execute(f"DELETE FROM alerts {where}", params)
             self._conn.execute(f"DELETE FROM scenes {where}", params)
@@ -206,3 +232,9 @@ class AlertStore:
     def _query(self, sql: str, params: tuple = ()) -> list:
         with self._lock:
             return [dict(r) for r in self._conn.execute(sql, params).fetchall()]
+
+
+def _where(source: str, region: str = None):
+    if region:
+        return "WHERE source = ? AND region = ?", (source, region)
+    return "WHERE source = ?", (source,)

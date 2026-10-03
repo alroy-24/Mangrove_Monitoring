@@ -137,13 +137,18 @@ class EarthEngineSceneSource:
 
     # ── Scenes ───────────────────────────────────────────────────────────────
 
+    def peek(self):
+        """Date of the next queued pass, or None when caught up."""
+        return self._queue[0][0] if self._queue else None
+
     def next_scene(self):
         if not self._queue:
             return None
-        d, sensor = self._queue.pop(0)
+        d, sensor = self._queue[0]
         day, next_day = d.isoformat(), (d + timedelta(days=1)).isoformat()
         image = self._optical(day, next_day) if sensor == SENTINEL_2 else self._radar(day, next_day)
         veg = self.download(image)
+        self._queue.pop(0)          # only once downloaded: a failed pass is retried
 
         observed = ~np.isnan(veg)
         if self._mangrove_obs is not None and self._mangrove_obs.any():
@@ -190,15 +195,21 @@ class EarthEngineSceneSource:
         self._mangrove_obs = mask.astype(bool)
         return mask
 
+    def use_mask(self, mask: np.ndarray):
+        """Watch a mask built elsewhere (the real-data pipeline's GMW 2020 layer)."""
+        self._mangrove_obs = mask.astype(bool)
+
     # ── Download ─────────────────────────────────────────────────────────────
 
     def download(self, image) -> np.ndarray:
-        """Sample `image` on the analysis grid; masked pixels become NaN."""
-        return download_grid(self.ee, image, self.grid)
+        """Sample `image` on the analysis grid; masked pixels become NaN.
+        Once the mangrove mask is known, blocks without mangrove are skipped (left NaN)."""
+        return download_grid(self.ee, image, self.grid, need=self._mangrove_obs)
 
 
-def download_grid(ee, image, g: AnalysisGrid) -> np.ndarray:
-    """Sample an Earth Engine image on `g` in tiles; masked pixels become NaN."""
+def download_grid(ee, image, g: AnalysisGrid, need: np.ndarray = None) -> np.ndarray:
+    """Sample an Earth Engine image on `g` in tiles; masked pixels become NaN.
+    `need` (bool, grid shape): only fetch tiles containing at least one True pixel."""
     expr = image.rename("v").toFloat().unmask(NODATA)
     out = np.full(g.shape, np.nan, dtype=np.float32)
 
@@ -218,7 +229,8 @@ def download_grid(ee, image, g: AnalysisGrid) -> np.ndarray:
         })["v"]
         out[r0:r0 + th, c0:c0 + tw] = np.where(arr == NODATA, np.nan, arr)
 
-    tiles = [(r, c) for r in range(0, g.h, TILE) for c in range(0, g.w, TILE)]
+    tiles = [(r, c) for r in range(0, g.h, TILE) for c in range(0, g.w, TILE)
+             if need is None or need[r:r + TILE, c:c + TILE].any()]
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(lambda rc: fetch(*rc), tiles))
     return out

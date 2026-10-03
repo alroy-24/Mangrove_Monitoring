@@ -74,6 +74,16 @@ LIVE_REGION = {
 if os.getenv("LIVE_REGION"):
     from regions import live_region
     LIVE_REGION = live_region(os.environ["LIVE_REGION"])
+
+# Regions tracked together, one per belt: the tile with the highest 2026→27 forecast loss in
+# its belt. Override with LIVE_REGIONS=<slug>,<slug>,... (LIVE_REGION=<slug> tracks just one).
+# Each region keeps its own saved state, so adding one leaves the others' alerts untouched.
+LIVE_REGIONS = ["mumbai_thane_creeks", "kori_creek_north", "sundarbans_central",
+                "krishna_mouth", "bhitarkanika", "north_andaman"]
+if os.getenv("LIVE_REGIONS"):
+    LIVE_REGIONS = [s.strip() for s in os.environ["LIVE_REGIONS"].split(",") if s.strip()]
+elif os.getenv("LIVE_REGION"):
+    LIVE_REGIONS = [os.environ["LIVE_REGION"].strip()]
 LIVE_BACKFILL_DAYS = 120   # history processed on first start (builds the baseline)
 LIVE_POLL_HOURS    = 6     # how often to check Earth Engine for new passes
 

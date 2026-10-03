@@ -73,7 +73,7 @@ def alert_message(zone: dict, a: dict) -> str:
         t["summary"].format(id=a["id"], area=area, conf=round(a["confidence"] * 100)),
         t["first"].format(date=a["first_detected"], sensor=a["detected_by"]),
         t["confirmed_on"].format(date=a["confirmed_at"], sensor=a["confirmed_by"]),
-        f"📍 <a href=\"{maps}\">{a['lat']:.4f}°N, {a['lng']:.4f}°E</a>",
+        f"📍 <a href=\"{maps}\">{a['lat']:.4f}°N, {a['lng']:.4f}°E</a>" + _place(a.get("region")),
     ]
     risk = a.get("model_risk")
     if risk and risk.get("mangrove_px"):
@@ -82,6 +82,15 @@ def alert_message(zone: dict, a: dict) -> str:
         lines.append(t["crz"])
     lines += ["", t["action"]]
     return "\n".join(lines)
+
+
+def _place(slug) -> str:
+    """ · <region name> for real-data alerts (tracked regions are named in English everywhere)."""
+    try:
+        import regions
+        return f" · {html.escape(regions.tile(slug)['name'])}" if slug else ""
+    except KeyError:
+        return ""
 
 
 def linked_message(zone: dict) -> str:

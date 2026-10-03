@@ -73,6 +73,7 @@ function DrawZone({ onDrawn }: { onDrawn: (b: ZoneBounds) => void }) {
 export interface LiveMapProps {
   alerts: LiveAlert[];
   bounds: ZoneBounds | null;
+  regionBoxes?: (ZoneBounds & { name: string })[];   // tracked regions (outlined instead of `bounds`)
   zones: WatchZone[];
   drawMode: boolean;
   onZoneDrawn: (b: ZoneBounds) => void;
@@ -82,7 +83,7 @@ export interface LiveMapProps {
 }
 
 export default function LiveMapInner({
-  alerts, bounds, zones, drawMode, onZoneDrawn, selectedId, onSelect, onReview,
+  alerts, bounds, regionBoxes, zones, drawMode, onZoneDrawn, selectedId, onSelect, onReview,
 }: LiveMapProps) {
   const selected = alerts.find(a => a.id === selectedId) ?? null;
 
@@ -119,12 +120,16 @@ export default function LiveMapInner({
           />
         </LayersControl.BaseLayer>
       </LayersControl>
-      {bounds && (
+      {(regionBoxes ?? (bounds ? [{ ...bounds, name: "" }] : [])).map(b => (
         <Rectangle
-          bounds={[[bounds.lat_min, bounds.lng_min], [bounds.lat_max, bounds.lng_max]]}
+          key={`region-${b.lat_min},${b.lng_min}`}
+          bounds={[[b.lat_min, b.lng_min], [b.lat_max, b.lng_max]]}
           pathOptions={{ color: "#16A34A", weight: 1.5, dashArray: "6 4", fillOpacity: 0.02 }}
-        />
-      )}
+          interactive={!!b.name && !drawMode}
+        >
+          {b.name && <Tooltip sticky>{b.name}</Tooltip>}
+        </Rectangle>
+      ))}
       {alerts.filter(a => a.status !== "expired").map(a => {
         const meta = STATUS_META[a.status];
         const isSel = a.id === selectedId;

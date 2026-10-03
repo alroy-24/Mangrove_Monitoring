@@ -80,7 +80,7 @@ class EvidenceService:
     def __init__(self, cache_dir: Path, ee_project: str, s1_orbit_fn=None):
         self.dir = cache_dir
         self.ee_project = ee_project
-        self._s1_orbit_fn = s1_orbit_fn     # () -> "ASCENDING" | "DESCENDING" | None (tracker's choice)
+        self._s1_orbit_fn = s1_orbit_fn     # (alert) -> "ASCENDING" | "DESCENDING" | None (tracker's choice there)
         self._ready = False
 
     @property
@@ -124,7 +124,7 @@ class EvidenceService:
         rect = ee.Geometry.Rectangle([g["lng_min"], g["lat_max"] - g["dlat"] * CHIP_PX,
                                       g["lng_min"] + g["dlng"] * CHIP_PX, g["lat_max"]], "EPSG:4326", False)
         foot = ee.Geometry.Rectangle([a["lng_min"], a["lat_min"], a["lng_max"], a["lat_max"]], "EPSG:4326", False)
-        orbit = (self._s1_orbit_fn() if self._s1_orbit_fn else None) or "DESCENDING"
+        orbit = (self._s1_orbit_fn(a) if self._s1_orbit_fn else None) or "DESCENDING"
 
         def s2(since: date, until: date):
             cs = ee.ImageCollection(CS_PLUS).filterBounds(rect).filterDate(since.isoformat(), until.isoformat())

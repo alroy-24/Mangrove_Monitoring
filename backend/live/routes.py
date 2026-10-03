@@ -19,7 +19,6 @@ import config
 import regions
 from .evidence import EvidenceError, EvidenceService, assess
 from .monitor import EARTH_ENGINE, LiveMonitor
-from .persistence import StateFile
 from .store import ALERT_STATUSES, AlertStore
 from .telegram import TelegramBot
 from .zones import ZoneService
@@ -27,7 +26,7 @@ from .zones import ZoneService
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 PROJECT_DIR = BACKEND_DIR.parent / "mangrove_loss_prediction"
 DB_PATH     = BACKEND_DIR / "data" / "live_alerts.db"
-STATE_PATH  = BACKEND_DIR / "data" / "live_state" / "earth_engine.pkl"
+STATE_DIR   = BACKEND_DIR / "data" / "live_state"          # one <region>.pkl per tracked region
 EVIDENCE_DIR = BACKEND_DIR / "data" / "evidence"
 
 # Streams are closed after this long; EventSource reconnects and the client
@@ -46,10 +45,10 @@ _evidence: Optional[EvidenceService] = None
 _telegram_task: Optional[asyncio.Task] = None
 
 
-def _live_tile() -> Optional[str]:
-    """Slug of the regions.py tile the real-data tracker watches (for the risk forecast)."""
+def _legacy_tile() -> Optional[str]:
+    """Region of real-data rows saved before multi-region tracking (the single LIVE_REGION)."""
     for t in regions.TILES:
-        if t["name"] == config.LIVE_REGION["name"]:
+        if regions.live_region(t["slug"]) == config.LIVE_REGION:
             return t["slug"]
     return None
 
@@ -72,14 +71,14 @@ def get_monitor() -> LiveMonitor:
     global _monitor, _zones, _evidence
     if _monitor is None:
         _monitor = LiveMonitor(
-            AlertStore(DB_PATH), PROJECT_DIR, StateFile(STATE_PATH),
+            AlertStore(DB_PATH, legacy_region=_legacy_tile()), PROJECT_DIR, STATE_DIR,
             ee_project=os.getenv("EE_PROJECT") or None,
             default_mode=os.getenv("LIVE_SOURCE", "simulation"),
         )
         _monitor.annotate = annotate
         _zones = ZoneService(_monitor.store, TelegramBot(os.getenv("TELEGRAM_BOT_TOKEN")), _monitor._publish)
         _monitor.on_confirmed = _zones.alert_confirmed
-        _evidence = EvidenceService(EVIDENCE_DIR, _monitor.ee_project, lambda: _monitor.s1_orbit)
+        _evidence = EvidenceService(EVIDENCE_DIR, _monitor.ee_project, lambda a: _monitor.s1_orbit_for(a.get("region")))
     return _monitor
 
 
@@ -204,11 +203,13 @@ async def live_reset(req: Optional[ResetRequest] = None):
 
 
 @router.get("/alerts")
-def live_alerts(status: Optional[str] = Query(default=None), limit: int = Query(default=200, ge=1, le=1000)):
+def live_alerts(status: Optional[str] = Query(default=None), limit: int = Query(default=200, ge=1, le=5000),
+                region: Optional[str] = Query(default=None), active: bool = Query(default=False)):
     if status and status not in ALERT_STATUSES:
         raise HTTPException(status_code=400, detail=f"status must be one of {ALERT_STATUSES}")
     mon = get_monitor()
-    return {"alerts": [annotate(a) for a in mon.store.list_alerts(mon.mode, status, limit)]}
+    return {"alerts": [annotate(a) for a in mon.store.list_alerts(mon.mode, status, limit, region=region,
+                                                                    active=active)]}
 
 
 @router.get("/alerts/{alert_id}")
@@ -248,42 +249,55 @@ def live_evidence_chip(alert_id: int, name: str):
 
 
 @router.get("/risk-check")
-def live_risk_check():
+def live_risk_check(region: Optional[str] = Query(default=None)):
     """
     Do real-data alerts fall where the loss-risk model expected loss? Compares the forecast
-    risk at alert footprints with the whole watched mangrove area (the model saw no 2026 data).
+    risk at alert footprints with the watched mangrove of the same region (the model saw no
+    2026 data). With several regions, each alert is judged against its own region's mix.
     """
     from historical_routes import tile_risk_distribution
-    slug = _live_tile()
-    background = tile_risk_distribution(slug) if slug else None
-    if background is None:
-        raise HTTPException(status_code=503, detail="No risk forecast for the live-tracking region")
-    alerts = [annotate(a) for a in get_monitor().store.list_alerts(EARTH_ENGINE, limit=10_000)]
+    mon = get_monitor()
+    slugs = [region] if region else mon.region_slugs
+    backgrounds = {s: b for s in slugs if (b := tile_risk_distribution(s)) is not None}
+    if not backgrounds:
+        raise HTTPException(status_code=503, detail="No risk forecast for the live-tracking regions")
+    elevated = {s: b["share"]["medium"] + b["share"]["high"] for s, b in backgrounds.items()}
+    total_px = sum(b["mangrove_px"] for b in backgrounds.values())
+    background = {  # all watched mangrove of these regions together
+        "mean_risk": round(sum(b["mean_risk"] * b["mangrove_px"] for b in backgrounds.values()) / total_px, 4),
+        "share": {z: round(sum(b["share"][z] * b["mangrove_px"] for b in backgrounds.values()) / total_px, 4)
+                  for z in ("low", "medium", "high")},
+        "mangrove_px": total_px,
+    }
+    alerts = [annotate(a) for a in mon.store.list_alerts(EARTH_ENGINE, limit=100_000)
+              if a.get("region") in backgrounds]
     groups = {"confirmed_or_verified": ("confirmed", "verified"), "pending": ("pending",),
               "expired": ("expired",), "false_alarm": ("false_alarm",)}
-    base = background["share"]["medium"] + background["share"]["high"]
     out = {}
     for name, statuses in groups.items():
-        rs = [a["model_risk"] for a in alerts if a["status"] in statuses and a.get("model_risk")
+        rs = [(a["region"], a["model_risk"]) for a in alerts if a["status"] in statuses and a.get("model_risk")
               and a["model_risk"].get("mangrove_px")]
         if not rs:
             out[name] = {"n": 0}
             continue
-        elevated = sum(r["zone"] in ("medium", "high") for r in rs) / len(rs)
+        share = sum(r["zone"] in ("medium", "high") for _, r in rs) / len(rs)
+        expected = sum(elevated[reg] for reg, _ in rs) / len(rs)    # same alerts placed at random in their regions
         out[name] = {
             "n": len(rs),
-            "mean_risk": round(sum(r["mean_risk"] for r in rs) / len(rs), 4),
-            "share_medium_or_high": round(elevated, 3),
-            "lift": round(elevated / base, 2) if base else None,
+            "mean_risk": round(sum(r["mean_risk"] for _, r in rs) / len(rs), 4),
+            "share_medium_or_high": round(share, 3),
+            "expected_share": round(expected, 3),
+            "lift": round(share / expected, 2) if expected else None,
         }
-    return {"tile": slug, "background": background, "groups": out,
+    return {"tiles": list(backgrounds), "tile": slugs[0] if len(slugs) == 1 else None,
+            "background": background, "groups": out,
             "note": "Forecast made from the 2020 map; alerts are from 2026 Sentinel passes."}
 
 
 @router.get("/scenes")
-def live_scenes(limit: int = Query(default=50, ge=1, le=500)):
+def live_scenes(limit: int = Query(default=50, ge=1, le=500), region: Optional[str] = Query(default=None)):
     mon = get_monitor()
-    return {"scenes": mon.store.list_scenes(mon.mode, limit)}
+    return {"scenes": mon.store.list_scenes(mon.mode, limit, region=region)}
 
 
 @router.post("/alerts/{alert_id}/review")
