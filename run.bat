@@ -1,6 +1,6 @@
 @echo off
 echo ============================================
-echo   Mangrove Monitor — Vasai-Konkan Coast
+echo   Mangrove Monitor - Vasai-Konkan Coast
 echo ============================================
 
 echo.
