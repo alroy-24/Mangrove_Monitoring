@@ -11,7 +11,7 @@ near-real-time Sentinel-1/2 alerts with evidence imagery and Telegram notificati
 ![Next.js](https://img.shields.io/badge/Next.js-14-black?style=for-the-badge&logo=next.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)
-![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![Earth Engine](https://img.shields.io/badge/Google_Earth_Engine-4285F4?style=for-the-badge&logo=google&logoColor=white)
 ![XGBoost](https://img.shields.io/badge/XGBoost-SHAP-FF6600?style=for-the-badge)
 ![PyTorch](https://img.shields.io/badge/PyTorch-U--Net-EE4C2C?style=for-the-badge&logo=pytorch&logoColor=white)
@@ -55,7 +55,7 @@ The timeline runs **1996–2026**: GMW v3 maps to 2020, then GMW 2020 minus the 
 | South-west coast (Goa, Karnataka, Kerala) | 8,348 ha | 8,168 ha | 0.863 | 0.735 | 48% | 0.71 | 0.67–0.84 (0.50–0.73) | 70 ha (12–253) |
 | Tamil Nadu coast | 5,492 ha | 5,323 ha | 0.803 | 0.718 | 38% | 0.65 | 0.78–0.88 (0.49–0.61) | 257 ha (102–540) |
 
-- Random cross-validation overstates skill by up to **+0.12 AUC**; a model trained on the other seven
+- Random cross-validation overstates skill by up to **+0.11 AUC** (Bhitarkanika, South-west coast); a model trained on the other seven
   belts stays within **0.05 AUC** of each belt's own model.
 - **The two southern belts (added 2026-11-18) are the weakest.** They are small (about 8,200 and 5,300 ha) and their
   GMW maps are noisy: in the South-west coast the simple "near recent loss" rule (0.91) beats the model (0.86) on the
@@ -64,23 +64,25 @@ The timeline runs **1996–2026**: GMW v3 maps to 2020, then GMW 2020 minus the 
   (Tamil Nadu 0.78–0.88 vs 0.49–0.61). Read both as indicative.
 - A U-Net with ~2 km of spatial context matches XGBoost (within 0.025 AUC); XGBoost stays the
   forecaster because every pixel's risk is explained with TreeSHAP. (U-Net numbers are from the run before the
-  2026-10-01 feature fix below.)
+  2026-10-01 feature fix below, and it was not run for the two southern belts.)
 - The forward test uses loss seen by Sentinel-2 in 2021–22, a different sensor from the training
   maps, scored on all 34 regions; it beats a simple edge-distance rule in 6 of 8 belts (not Sundarbans or
   Bhitarkanika, where edge erosion is most of the loss). Its misses are mostly large planned clearings.
   *Andaman: only 31 lost pixels, indicative.
 - **Drift check to 2026** (`python -m historical.drift`): the 2020 forecast ages slowly (Sundarbans 0.84 → 0.76,
-  Kachchh 0.80 → 0.68 from one to five years out; level in Godavari–Krishna and the Andamans; Konkan's 2025 loss,
-  mostly planned clearings, is near chance for the forecast and the edge rule alike).
+  Kachchh 0.80 → 0.68 from one to five years out; level in Godavari–Krishna and the Andamans; fastest in the two
+  southern belts, South-west 0.71 → 0.50 and Tamil Nadu 0.65 → 0.55; Konkan's 2025 loss, mostly planned clearings,
+  is near chance for the forecast and the edge rule alike).
 - **Refreshing wins the skill back:** the same model re-run each year on GMW 2020 minus the Sentinel-2 loss known
   by then ranks the next year's loss better than the ageing 2020 forecast in every belt and year. The 2026→27
   forecast is made the same way. Its hectares count loss as GMW does (including thinning and edge change); Sentinel-2
-  sees only complete clearing, a quarter to a half of that in five belts (far less in the Andamans), so read the hectares as an upper
+  sees only complete clearing, a quarter to a half of that in six belts (about the same in the South-west coast, far
+  less in the Andamans), so read the hectares as an upper
   estimate and the map as the ranking that was validated.
 - The *years as mangrove* input was out of its training range by construction; it is now a share of earlier maps
   (0–1), which also raised held-out AUC slightly in four belts.
-- Through the 2026 monsoon no optical pass over Mumbai was usable for three months; radar raised
-  every alert.
+- In the 2026 monsoon (June–August) only 24 of 170 Sentinel-2 passes over Mumbai were usable (mean cloud
+  83–96%), against 59 of 67 Sentinel-1 passes; radar opened 9 in 10 of that season's alerts.
 <!-- /KEY-RESULTS -->
 
 The first version of this project reported "96% accuracy" from labels that were a rule
@@ -97,24 +99,42 @@ over the model's own inputs, on simulated maps. Evaluated properly it was near c
 
 ## Quick start (Windows)
 
+**First time on a new machine.** You need Python 3.11+ and Node.js 18.17+.
+
+```bat
+pip install -r backend\requirements.txt -r mangrove_loss_prediction\requirements.txt
+cd frontend && npm install --legacy-peer-deps && cd ..
+copy .env.example backend\.env
+```
+
+The results the app serves (`mangrove_loss_prediction/outputs/real/`) are too large for git. Copy that folder from
+a teammate's machine, or rebuild it with the [data pipeline](#re-running-the-data-pipeline) (needs Earth Engine,
+takes a few hours). Without it the real-data pages have nothing to show (the API answers "Real-data outputs not
+found").
+
+**Every day:**
+
 ```bat
 start.bat            REM production build, backend :8002, frontend :3000, opens the Live page
 start.bat rebuild    REM after changing frontend code
 run.bat              REM development mode with hot reload
 ```
 
-`backend/.env` (copy from `.env.example`): `EE_PROJECT` (Earth Engine project; run
-`earthengine authenticate` once), `LIVE_SOURCE=earth_engine`, `TELEGRAM_BOT_TOKEN`, and
-optionally `ANTHROPIC_API_KEY` for the assistant. Ports 8000/8001 are left free on purpose.
+`backend/.env`: `EE_PROJECT` (Earth Engine project; run `earthengine authenticate` once) and
+`LIVE_SOURCE=earth_engine` for real satellite passes (the default, `simulation`, needs no account),
+`TELEGRAM_BOT_TOKEN` for alerts, and optionally `ANTHROPIC_API_KEY` for the assistant. On a fresh machine the
+real-data tracker starts empty and backfills the last 120 days on its first run. Ports 8000/8001 are left free on purpose.
 
 ## Re-running the data pipeline
 
 ```bash
 cd mangrove_loss_prediction
 python -m historical.run --download          # GMW + GHSL + JRC water + NASADEM for all 34 regions (resumable)
-python -m historical.run                     # one model per belt -> outputs/real/
+python -m historical.sentinel --download --belts all   # Sentinel-2 composites 2021-26 (before the models)
+python -m historical.run                     # one model per belt, 2021-26 maps, 2026->27 forecast -> outputs/real/
 python -m historical.run --national          # cross-belt transfer
-python -m historical.sentinel --download --belts all && python -m historical.sentinel --belts all
+python -m historical.sentinel --belts all    # Sentinel-2 forward test
+python -m historical.drift                   # is the 2020 forecast still fit?
 python -m historical.cnn --belts all         # U-Net comparison (CPU)
 python -m historical.report                  # -> docs/paper/results.md
 python -m pytest ../tests                    # fast checks, no Earth Engine needed
@@ -136,6 +156,7 @@ flowchart LR
     subgraph LIVE["backend/live (always on)"]
         D["rolling-baseline detector"] --> A["alerts: pending → confirmed → verified"]
         A --> T["Telegram · evidence · CRZ note"]
+        A --> Q["automatic check → review queue"]
     end
     GMW --> F; CTX --> F; S2 --> V; S2 --> D; S1 --> D
     O --> API["FastAPI :8002"]; A --> API
@@ -149,7 +170,7 @@ mangrove_loss_prediction/
   regions.py            34 regions in 8 belts (boxes around the GMW 2020 extent)
   ee_auth.py            Earth Engine login: laptop credentials or a service-account key
   historical/           real-data pipeline: store, gmw, features, model, outputs, national,
-                        sentinel, cnn, report, run
+                        sentinel, recent (2021-26 maps), drift, cnn, report, run
   realtime/             live detector, Earth Engine + simulated scene sources
   main.py, src/         original synthetic demo pipeline (kept for reference)
 backend/
@@ -161,7 +182,9 @@ backend/
 frontend/               Next.js 14 app (lib/api.ts typed client, lib/i18n.tsx EN/MR/HI)
 docs/paper/             paper draft, methods, generated results
 docs/SEM8_PLAN.md       Phase II (Semester 8) plan in plain language: what we build, who does what, when
+docs/live_alert_desk_check_2026-11-18.csv   desk check of the 176 confirmed alerts
 tests/                  pytest checks
+start.bat, run.bat      Windows launchers (production / hot reload)
 DEPLOY.md               Docker Compose + Caddy deployment, service account, access control
 ```
 
@@ -193,7 +216,11 @@ Interactive docs at `http://localhost:8002/docs`.
 - Country borders follow LSIB approximately; patches outside the 34 boxes are not covered (mainly the Gulf of
   Khambhat and south Gujarat, Kasaragod and the Nicobar Islands).
 - Live tracking watches eight regions (`LIVE_REGIONS` in `backend/.env`), not all 34: each region adds Earth Engine
-  quota and backfill time. The detector was tuned on the Mumbai creeks only; false-alarm rates elsewhere are not yet measured.
+  quota and backfill time. The detector was tuned on the Mumbai creeks only.
+- **Most confirmed alerts are not new clearing.** A desk check of all 176 confirmed alerts (2026-11-18,
+  `docs/live_alert_desk_check_2026-11-18.csv`) found 2 real clearings; 82 sat on pixels with no green canopy
+  before 2026 (mudflat, water or an older clearing inside the 2020 map), 30 showed no loss and 62 were unclear.
+  Treat alerts as leads to review, not findings. Phase II adds a canopy mask and a learned alert verifier.
 - The automatic alert check (`backend/live/triage.py`) uses fixed NDVI and radar thresholds checked against one desk
   review (2026-11-18); it orders the review queue and does not replace it.
 - Marathi/Hindi translations should be reviewed by native speakers.
