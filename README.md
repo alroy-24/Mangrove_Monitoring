@@ -160,9 +160,9 @@ backend/
   valuation.py          carbon and ecosystem-service constants
 frontend/               Next.js 14 app (lib/api.ts typed client, lib/i18n.tsx EN/MR/HI)
 docs/paper/             paper draft, methods, generated results
+docs/SEM8_PLAN.md       Phase II (Semester 8) plan in plain language: what we build, who does what, when
 tests/                  pytest checks
 DEPLOY.md               Docker Compose + Caddy deployment, service account, access control
-PROGRESS.md             running log of the upgrade
 ```
 
 ## API (selected)
@@ -197,6 +197,11 @@ Interactive docs at `http://localhost:8002/docs`.
 - The automatic alert check (`backend/live/triage.py`) uses fixed NDVI and radar thresholds checked against one desk
   review (2026-11-18); it orders the review queue and does not replace it.
 - Marathi/Hindi translations should be reviewed by native speakers.
+
+## Next: Phase II (Semester 8)
+
+Our own yearly mangrove maps after 2020 (with regrowth), fewer false alarms, the cause of each loss, and a field
+app so alerts get checked on the ground. The plan, in plain language: [`docs/SEM8_PLAN.md`](docs/SEM8_PLAN.md).
 
 ## Deployment
 
