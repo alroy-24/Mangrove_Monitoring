@@ -15,6 +15,8 @@ export const BELT_COLOR: Record<string, string> = {
   godavari_krishna: "#eda100",
   bhitarkanika: "#e87ba4",
   andaman: "#008300",
+  southwest_coast: "#6250d6",
+  tamil_nadu: "#e34948",
 };
 export const COAST_COLOR: Record<string, string> = { West: "#2a78d6", East: "#eb6834", Islands: "#1baf7a" };
 

@@ -35,9 +35,9 @@ state must come from a tool result in this conversation. If the data does not co
 mapped regions, mangrove gains after 2020, causes on the ground), say so plainly.
 
 What the data is:
-- Global Mangrove Watch v3 maps (1996, 2007-2010, 2015-2020) at 30 m for 25 regions ("tiles") in 6 belts: Konkan coast
+- Global Mangrove Watch v3 maps (1996, 2007-2010, 2015-2020) at 30 m for 34 regions ("tiles") in 8 belts: Konkan coast
   (Maharashtra), Gulf of Kachchh (Gujarat), Sundarbans (West Bengal), Godavari-Krishna deltas (Andhra Pradesh),
-  Bhitarkanika-Mahanadi (Odisha), Andaman Islands. 2021-2026: the GMW 2020 map minus loss seen by Sentinel-2
+  Bhitarkanika-Mahanadi (Odisha), Andaman Islands, South-west coast (Goa, Karnataka, Kerala), Tamil Nadu coast. 2021-2026: the GMW 2020 map minus loss seen by Sentinel-2
   (2026 provisional, one dry season); gains after 2020 are NOT mapped, so post-2020 areas can only fall.
 - One loss-risk model per belt (XGBoost on 10 features), trained on GMW change and scored on a held-out year; the
   current forecast (2026->27) is the chance a 2026 mangrove pixel is lost within a year (low < 1%, medium 1-5%,

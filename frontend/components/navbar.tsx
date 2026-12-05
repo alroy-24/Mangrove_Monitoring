@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Leaf, Map, TrendingDown, AlertTriangle, Activity, Info, BarChart2, FlaskConical, Radar, Sprout } from "lucide-react";
-import { LANGS, useLang, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 
 const NAV = [
   { href: "/",          key: "nav.dashboard", icon: BarChart2 },
@@ -16,21 +16,6 @@ const NAV = [
   { href: "/predict",   key: "nav.predict",   icon: Activity },
   { href: "/model",     key: "nav.model",     icon: Info },
 ];
-
-function LanguageSwitch() {
-  const { lang, setLang } = useLang();
-  return (
-    <div className="flex items-center gap-0.5 text-xs border border-border rounded-full p-0.5 bg-gray-50" role="radiogroup" aria-label="Language">
-      {LANGS.map((l) => (
-        <button key={l.key} role="radio" aria-checked={lang === l.key} onClick={() => setLang(l.key)}
-                className={`px-2 py-1 rounded-full font-medium transition-colors ${
-                  lang === l.key ? "bg-white text-foreground shadow-sm" : "text-muted hover:text-foreground"}`}>
-          {l.label}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 export default function Navbar() {
   const path = usePathname();
@@ -62,8 +47,6 @@ export default function Navbar() {
             );
           })}
         </nav>
-
-        <LanguageSwitch />
       </div>
 
       {/* Narrow screens: scrollable icon row */}

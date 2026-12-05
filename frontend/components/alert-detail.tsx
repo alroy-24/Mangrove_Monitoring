@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { CircleCheck, CircleX, FileText, Scale, X } from "lucide-react";
+import { ArrowRight, CircleCheck, CircleX, ExternalLink, FileText, Scale, X } from "lucide-react";
 import AlertEvidence from "@/components/alert-evidence";
+import { TriageNote } from "@/components/triage";
 import type { LiveAlert } from "@/lib/api";
 import { STATUS_META, fmtArea, fmtDate } from "@/components/live-alert-style";
 import { useT } from "@/lib/i18n";
@@ -33,10 +34,60 @@ export function ModelRisk({ alert }: { alert: LiveAlert }) {
   );
 }
 
-export default function AlertDetail({ alert, onReview, onClose }: {
+const DAY_MS = 86_400_000;
+
+/** "YYYY-MM-DD" of an ISO date/time string, shifted by whole days. */
+function isoDay(s: string, offsetDays = 0): string {
+  const d = new Date(`${s.slice(0, 10)}T00:00:00Z`);
+  return new Date(d.getTime() + offsetDays * DAY_MS).toISOString().slice(0, 10);
+}
+
+/** Copernicus Browser, Sentinel-2 true colour, latest image in [from, to] at the point. */
+function copernicusUrl(lat: number, lng: number, from: string, to: string): string {
+  const q = new URLSearchParams({
+    zoom: "16", lat: lat.toFixed(5), lng: lng.toFixed(5), themeId: "DEFAULT-THEME",
+    datasetId: "S2_L2A_CDAS", layerId: "1_TRUE_COLOR",
+    fromTime: `${from}T00:00:00.000Z`, toTime: `${to}T23:59:59.999Z`,
+  });
+  return `https://browser.dataspace.copernicus.eu/?${q}`;
+}
+
+/**
+ * Links for desk-verifying a real alert in independent imagery (no field visit needed):
+ * Sentinel-2 just before / after the detection, dated high-resolution archives, Google Earth.
+ */
+export function DeskCheck({ alert }: { alert: LiveAlert }) {
+  const t = useT();
+  if (alert.source !== "earth_engine") return null;
+  const { lat, lng } = alert;
+  const first = alert.first_detected;
+  const links = [
+    { label: t("desk.s2_before"), href: copernicusUrl(lat, lng, isoDay(first, -60), isoDay(first, -1)) },
+    { label: t("desk.s2_after"), href: copernicusUrl(lat, lng, isoDay(first), isoDay(alert.confirmed_at ?? alert.last_seen, 30)) },
+    { label: t("desk.wayback"), href: `https://livingatlas.arcgis.com/wayback/#mapCenter=${lng.toFixed(5)}%2C${lat.toFixed(5)}%2C17` },
+    { label: t("desk.earth"), href: `https://earth.google.com/web/@${lat.toFixed(5)},${lng.toFixed(5)},10a,1200d,35y,0h,0t,0r` },
+  ];
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-semibold text-foreground">{t("desk.title")}</p>
+      <div className="flex flex-wrap gap-2">
+        {links.map((l) => (
+          <a key={l.label} href={l.href} target="_blank" rel="noopener noreferrer"
+             className="btn-outline py-1.5 text-xs flex items-center gap-1.5">
+            <ExternalLink className="w-3.5 h-3.5" /> {l.label}
+          </a>
+        ))}
+      </div>
+      <p className="text-xs text-muted leading-relaxed">{t("desk.hint")}</p>
+    </div>
+  );
+}
+
+export default function AlertDetail({ alert, onReview, onClose, onNext }: {
   alert: LiveAlert;
   onReview: (id: number, verdict: "verified" | "false_alarm", note?: string) => void;
   onClose: () => void;
+  onNext?: () => void;      // open the next alert in the review queue
 }) {
   const [note, setNote] = useState("");
   const t = useT();
@@ -59,7 +110,12 @@ export default function AlertDetail({ alert, onReview, onClose }: {
           </p>
           <ModelRisk alert={alert} />
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {onNext && (
+            <button onClick={onNext} className="btn-outline py-1.5 text-xs flex items-center gap-1.5">
+              {t("live.next_alert")} <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
           <Link href={`/live/alert/${alert.id}`} className="btn-outline py-1.5 text-xs flex items-center gap-1.5">
             <FileText className="w-3.5 h-3.5" /> {t("alert.report")}
           </Link>
@@ -70,7 +126,9 @@ export default function AlertDetail({ alert, onReview, onClose }: {
       </div>
 
       <CrzNote alert={alert} />
+      <TriageNote alert={alert} />
       <AlertEvidence alert={alert} />
+      {open && <DeskCheck alert={alert} />}
 
       {open ? (
         <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-border">

@@ -79,11 +79,12 @@ export interface LiveMapProps {
   onZoneDrawn: (b: ZoneBounds) => void;
   selectedId: number | null;
   onSelect: (id: number) => void;
-  onReview: (id: number, verdict: "verified" | "false_alarm") => void;
+  /** Opens the alert's review panel (evidence + note); verdicts are only recorded there. */
+  onOpenReview: (id: number) => void;
 }
 
 export default function LiveMapInner({
-  alerts, bounds, regionBoxes, zones, drawMode, onZoneDrawn, selectedId, onSelect, onReview,
+  alerts, bounds, regionBoxes, zones, drawMode, onZoneDrawn, selectedId, onSelect, onOpenReview,
 }: LiveMapProps) {
   const selected = alerts.find(a => a.id === selectedId) ?? null;
 
@@ -160,9 +161,7 @@ export default function LiveMapInner({
                 {(a.status === "pending" || a.status === "confirmed") && (
                   <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
                     <button className="btn-primary" style={{ padding: "4px 10px", fontSize: 12 }}
-                            onClick={() => onReview(a.id, "verified")}>Verify loss</button>
-                    <button className="btn-outline" style={{ padding: "4px 10px", fontSize: 12 }}
-                            onClick={() => onReview(a.id, "false_alarm")}>False alarm</button>
+                            onClick={() => onOpenReview(a.id)}>Review</button>
                   </div>
                 )}
               </div>

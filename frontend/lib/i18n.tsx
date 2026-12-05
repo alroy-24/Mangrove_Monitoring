@@ -3,10 +3,10 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 
 /**
- * English / Marathi / Hindi for the parts field staff use: navigation, the Live page, alert
- * details and the printable alert report (Telegram messages are translated in the backend).
- * Analysis pages stay in English. Marathi uses कांदळवन, the Maharashtra Mangrove Cell's word.
- * Translations were written for this project: have a native speaker review them.
+ * UI text for navigation, the Live page, alert details and the printable alert report. The site
+ * shows English only (no language switch). The Marathi / Hindi tables are kept for reuse; LANGS
+ * still lists the languages a watch zone's Telegram messages can use (translated in the backend).
+ * Marathi uses कांदळवन, the Maharashtra Mangrove Cell's word.
  */
 export type Lang = "en" | "mr" | "hi";
 export const LANGS: { key: Lang; label: string }[] = [
@@ -25,8 +25,32 @@ const EN: Dict = {
   "hint.still_low": "Radar signal still low on the latest passes ({latest} dB vs {base} dB before): consistent with clearing or lasting inundation. Worth a field check.",
   "hint.cloudy_after": "The optical view after detection is mostly cloud ({clear}% clear); rely on radar until the monsoon clears.",
 
+  "triage.title": "Automatic check",
+  "triage.cat.canopy_drop": "Canopy dropped", "triage.cat.radar_low": "Radar still low", "triage.cat.unclear": "Unclear",
+  "triage.cat.unchecked": "Not checked yet", "triage.cat.no_change": "No loss seen", "triage.cat.no_canopy_before": "No canopy before",
+  "triage.cat.radar_ok": "Radar back to normal",
+  "triage.desc.radar_ok": "No clear optical view since detection, but radar is back at its level before. Likely temporary (tide, flooding or haze); check again when the sky clears.",
+  "triage.desc.canopy_drop": "Green canopy before detection, much less green now. Check first.",
+  "triage.desc.radar_low": "No clear optical view since detection, and radar is still well below its level before. Check.",
+  "triage.desc.unclear": "Partial or mixed change, or too few clear views to tell. Look at the imagery.",
+  "triage.desc.unchecked": "Not checked yet: the automatic check runs in the background while Earth Engine is connected.",
+  "triage.desc.no_change": "As green now as before detection. Likely a false alarm (radar noise, tide or flooding).",
+  "triage.desc.no_canopy_before": "Little green canopy even before detection: likely mudflat, water or an older clearing inside the 2020 mangrove map. Likely a false alarm.",
+  "triage.ndvi": "Greenness (NDVI): {before} in {bfrom} – {bto} ({nb} clear views) → {now} since {nfrom} ({nn} clear views)",
+  "triage.radar": "Radar (VH, {orbit} orbit): {vb} dB in the 36 days before detection → {vn} dB lately",
+  "triage.checked": "checked {date}",
+  "triage.note": "Sets the review order only, not a verdict: the review decides.",
+  "live.queue": "Review queue",
+  "live.queue_sub": "{n} confirmed alerts to review, most likely real loss first.",
+  "live.queue_next": "Review next", "live.queue_done": "All confirmed alerts have been reviewed.",
+  "live.queue_all": "All", "live.view_newest": "Newest", "live.view_queue": "Review queue",
+  "live.queue_empty": "No confirmed alerts in this group.",
+  "live.triage_progress": "Automatic check running: {done} of {todo} alerts…",
+  "live.triage_off": "Automatic check needs Earth Engine (EE_PROJECT).",
+  "live.next_alert": "Next to review",
+
   "brand": "Mangrove Monitor",
-  "badge": "India · 6 mangrove belts",
+  "badge": "India · 8 mangrove belts",
   "nav.dashboard": "Dashboard", "nav.live": "Live", "nav.map": "Map", "nav.changes": "Changes", "nav.risk": "Risk",
   "nav.restore": "Restore", "nav.analytics": "Analytics", "nav.predict": "Predict", "nav.model": "Model",
 
@@ -43,7 +67,7 @@ const EN: Dict = {
   "live.baseline_ready": "baseline ready", "live.baseline_building": "building baseline…",
   "live.feed": "Alert feed", "live.feed_sub": "Newest first · {n} expired alerts hidden",
   "live.no_alerts": "No alerts yet. Press Start to begin processing satellite passes.",
-  "live.verify": "Verify loss", "live.false_alarm": "False alarm",
+  "live.verify": "Verify loss", "live.false_alarm": "False alarm", "live.review": "Review",
   "live.zones": "Watch zones",
   "live.zones_desc": "Get a Telegram message when a loss is confirmed inside a zone.",
   "live.zone_draw": "Draw zone on map", "live.zone_cancel": "Cancel drawing",
@@ -74,6 +98,10 @@ const EN: Dict = {
   "alert.radar_before": "Radar, before", "alert.radar_after": "Radar, after",
   "alert.no_image": "No usable image in this window", "alert.clear": "clear",
   "alert.ndvi": "Optical greenness (NDVI)", "alert.vh": "Radar backscatter (VH, dB)", "alert.detected": "detected",
+  "desk.title": "Desk check",
+  "desk.hint": "Compare imagery from before and after the alert, then name the source and image date in the review note. Sentinel-2 opens on the latest image in the window with ≤ 30% cloud; in the monsoon, use Wayback or widen the dates.",
+  "desk.s2_before": "Sentinel-2 before", "desk.s2_after": "Sentinel-2 after",
+  "desk.wayback": "Esri Wayback (dated high-res)", "desk.earth": "Google Earth",
 
   "report.kicker": "Mangrove Monitor · alert report",
   "report.title": "Possible mangrove loss, alert #{id}",
@@ -97,8 +125,32 @@ const MR: Dict = {
   "hint.still_low": "नवीन फेऱ्यांमध्येही रडार संकेत कमीच आहे (सध्या {latest} dB, आधी {base} dB): तोड किंवा दीर्घकाळ पाणी साचण्याशी सुसंगत. प्रत्यक्ष पाहणी करावी.",
   "hint.cloudy_after": "सूचनेनंतरची प्रकाशीय प्रतिमा बहुतांश ढगाळ आहे ({clear}% स्वच्छ); पावसाळा संपेपर्यंत रडारवर अवलंबून राहा.",
 
+  "triage.title": "स्वयंचलित तपासणी",
+  "triage.cat.canopy_drop": "हिरवळ घटली", "triage.cat.radar_low": "रडार अजून कमी", "triage.cat.unclear": "अस्पष्ट",
+  "triage.cat.unchecked": "अद्याप तपासले नाही", "triage.cat.no_change": "हानी दिसत नाही", "triage.cat.no_canopy_before": "आधीही हिरवळ नव्हती",
+  "triage.cat.radar_ok": "रडार पूर्ववत",
+  "triage.desc.radar_ok": "सूचनेनंतर स्वच्छ प्रकाशीय प्रतिमा नाही, पण रडार संकेत आधीच्या पातळीवर परत आला आहे. बहुधा तात्पुरता बदल (भरती, पूर किंवा धूसरता); आकाश निरभ्र झाल्यावर पुन्हा तपासा.",
+  "triage.desc.canopy_drop": "सूचनेपूर्वी हिरवे आच्छादन होते, आता खूपच कमी हिरवे. आधी हे तपासा.",
+  "triage.desc.radar_low": "सूचनेनंतर स्वच्छ प्रकाशीय प्रतिमा नाही, आणि रडार संकेत आधीच्या पातळीपेक्षा अजून बराच कमी आहे. तपासा.",
+  "triage.desc.unclear": "अंशतः किंवा संमिश्र बदल, किंवा ठरवण्याइतक्या स्वच्छ प्रतिमा नाहीत. प्रतिमा पाहा.",
+  "triage.desc.unchecked": "अद्याप तपासले नाही: अर्थ इंजिन जोडलेले असताना स्वयंचलित तपासणी पार्श्वभूमीत चालते.",
+  "triage.desc.no_change": "सूचनेपूर्वी इतकेच आताही हिरवे. बहुधा खोटी सूचना (रडारमधील गोंगाट, भरती किंवा पूर).",
+  "triage.desc.no_canopy_before": "सूचनेपूर्वीही फारसे हिरवे आच्छादन नव्हते: बहुधा चिखलाचे मैदान, पाणी किंवा 2020 च्या कांदळवन नकाशातील जुनी तोड. बहुधा खोटी सूचना.",
+  "triage.ndvi": "हिरवेपणा (NDVI): {bfrom} – {bto} मध्ये {before} ({nb} स्वच्छ प्रतिमा) → {nfrom} पासून {now} ({nn} स्वच्छ प्रतिमा)",
+  "triage.radar": "रडार (VH, {orbit} कक्षा): सूचनेपूर्वीच्या 36 दिवसांत {vb} dB → अलीकडे {vn} dB",
+  "triage.checked": "तपासले {date}",
+  "triage.note": "यावरून फक्त पडताळणीचा क्रम ठरतो, हा निर्णय नाही: अंतिम निर्णय पडताळणीचा.",
+  "live.queue": "पडताळणी रांग",
+  "live.queue_sub": "{n} निश्चित सूचनांची पडताळणी बाकी; खरी हानी असण्याची शक्यता जास्त असलेल्या आधी.",
+  "live.queue_next": "पुढील पडताळणी", "live.queue_done": "सर्व निश्चित सूचनांची पडताळणी झाली आहे.",
+  "live.queue_all": "सर्व", "live.view_newest": "नवीन आधी", "live.view_queue": "पडताळणी रांग",
+  "live.queue_empty": "या गटात निश्चित सूचना नाहीत.",
+  "live.triage_progress": "स्वयंचलित तपासणी सुरू: {todo} पैकी {done} सूचना…",
+  "live.triage_off": "स्वयंचलित तपासणीसाठी अर्थ इंजिन (EE_PROJECT) आवश्यक.",
+  "live.next_alert": "पुढील सूचना",
+
   "brand": "कांदळवन निरीक्षक",
-  "badge": "भारत · ६ कांदळवन पट्टे",
+  "badge": "भारत · ८ कांदळवन पट्टे",
   "nav.dashboard": "डॅशबोर्ड", "nav.live": "थेट", "nav.map": "नकाशा", "nav.changes": "बदल", "nav.risk": "धोका",
   "nav.restore": "पुनर्स्थापना", "nav.analytics": "विश्लेषण", "nav.predict": "अंदाज", "nav.model": "मॉडेल",
 
@@ -115,7 +167,7 @@ const MR: Dict = {
   "live.baseline_ready": "आधाररेषा तयार", "live.baseline_building": "आधाररेषा तयार होत आहे…",
   "live.feed": "सूचना यादी", "live.feed_sub": "नवीन आधी · {n} कालबाह्य सूचना लपवल्या",
   "live.no_alerts": "अद्याप सूचना नाहीत. उपग्रह माहितीची प्रक्रिया सुरू करण्यासाठी \"सुरू करा\" दाबा.",
-  "live.verify": "हानी पडताळली", "live.false_alarm": "खोटी सूचना",
+  "live.verify": "हानी पडताळली", "live.false_alarm": "खोटी सूचना", "live.review": "पडताळणी करा",
   "live.zones": "निरीक्षण क्षेत्रे",
   "live.zones_desc": "क्षेत्रात हानी निश्चित झाल्यावर टेलिग्राम संदेश मिळवा.",
   "live.zone_draw": "नकाशावर क्षेत्र काढा", "live.zone_cancel": "रेखाटन रद्द करा",
@@ -146,6 +198,10 @@ const MR: Dict = {
   "alert.radar_before": "रडार, आधी", "alert.radar_after": "रडार, नंतर",
   "alert.no_image": "या कालावधीत वापरण्याजोगी प्रतिमा नाही", "alert.clear": "स्वच्छ",
   "alert.ndvi": "प्रकाशीय हिरवेपणा (NDVI)", "alert.vh": "रडार प्रतिबिंब (VH, dB)", "alert.detected": "आढळले",
+  "desk.title": "डेस्क तपासणी",
+  "desk.hint": "सूचनेपूर्वीच्या आणि नंतरच्या प्रतिमांची तुलना करा, मग पडताळणी नोंदीत स्रोत आणि प्रतिमेची तारीख लिहा. सेंटिनेल-2 या कालावधीतील ≤ 30% ढग असलेली सर्वात अलीकडची प्रतिमा उघडते; पावसाळ्यात Wayback वापरा किंवा तारखा वाढवा.",
+  "desk.s2_before": "सेंटिनेल-2: आधी", "desk.s2_after": "सेंटिनेल-2: नंतर",
+  "desk.wayback": "Esri Wayback (तारखेसह उच्च-रिझोल्यूशन)", "desk.earth": "Google Earth",
 
   "report.kicker": "कांदळवन निरीक्षक · सूचना अहवाल",
   "report.title": "संभाव्य कांदळवन हानी, सूचना #{id}",
@@ -169,8 +225,32 @@ const HI: Dict = {
   "hint.still_low": "नवीनतम पासों में भी रडार संकेत कम है (अभी {latest} dB, पहले {base} dB): कटाई या लंबे जलभराव से मेल खाता है। ज़मीनी जाँच करें।",
   "hint.cloudy_after": "चेतावनी के बाद का ऑप्टिकल चित्र ज़्यादातर बादलों से ढका है ({clear}% साफ़); मानसून खत्म होने तक रडार पर भरोसा करें।",
 
+  "triage.title": "स्वचालित जाँच",
+  "triage.cat.canopy_drop": "हरियाली घटी", "triage.cat.radar_low": "रडार अभी भी कम", "triage.cat.unclear": "अस्पष्ट",
+  "triage.cat.unchecked": "अभी जाँच नहीं हुई", "triage.cat.no_change": "क्षति नहीं दिखी", "triage.cat.no_canopy_before": "पहले भी हरियाली नहीं",
+  "triage.cat.radar_ok": "रडार सामान्य",
+  "triage.desc.radar_ok": "चेतावनी के बाद कोई साफ़ ऑप्टिकल चित्र नहीं, पर रडार संकेत पहले के स्तर पर लौट आया है। संभवतः अस्थायी बदलाव (ज्वार, बाढ़ या धुंध); आसमान साफ़ होने पर फिर जाँचें।",
+  "triage.desc.canopy_drop": "चेतावनी से पहले हरा आवरण था, अब बहुत कम हरा। इसे पहले जाँचें।",
+  "triage.desc.radar_low": "चेतावनी के बाद कोई साफ़ ऑप्टिकल चित्र नहीं, और रडार संकेत पहले के स्तर से अभी भी काफ़ी नीचे है। जाँचें।",
+  "triage.desc.unclear": "आंशिक या मिला-जुला बदलाव, या तय करने लायक साफ़ चित्र नहीं। चित्र देखें।",
+  "triage.desc.unchecked": "अभी जाँच नहीं हुई: अर्थ इंजन जुड़ा होने पर स्वचालित जाँच पृष्ठभूमि में चलती है।",
+  "triage.desc.no_change": "चेतावनी से पहले जितना ही अब भी हरा। संभवतः गलत चेतावनी (रडार शोर, ज्वार या बाढ़)।",
+  "triage.desc.no_canopy_before": "चेतावनी से पहले भी हरा आवरण बहुत कम था: संभवतः कीचड़ का मैदान, पानी या 2020 के मैंग्रोव नक्शे के भीतर पुरानी कटाई। संभवतः गलत चेतावनी।",
+  "triage.ndvi": "हरियाली (NDVI): {bfrom} – {bto} में {before} ({nb} साफ़ चित्र) → {nfrom} से {now} ({nn} साफ़ चित्र)",
+  "triage.radar": "रडार (VH, {orbit} कक्षा): चेतावनी से पहले के 36 दिनों में {vb} dB → हाल में {vn} dB",
+  "triage.checked": "जाँचा गया {date}",
+  "triage.note": "इससे केवल समीक्षा का क्रम तय होता है, यह निर्णय नहीं है: अंतिम फ़ैसला समीक्षा का है।",
+  "live.queue": "समीक्षा कतार",
+  "live.queue_sub": "{n} पुष्ट चेतावनियों की समीक्षा बाकी; असली क्षति की अधिक संभावना वाली पहले।",
+  "live.queue_next": "अगली समीक्षा", "live.queue_done": "सभी पुष्ट चेतावनियों की समीक्षा हो चुकी है।",
+  "live.queue_all": "सभी", "live.view_newest": "नवीनतम", "live.view_queue": "समीक्षा कतार",
+  "live.queue_empty": "इस समूह में कोई पुष्ट चेतावनी नहीं।",
+  "live.triage_progress": "स्वचालित जाँच जारी: {todo} में से {done} चेतावनियाँ…",
+  "live.triage_off": "स्वचालित जाँच के लिए अर्थ इंजन (EE_PROJECT) ज़रूरी है।",
+  "live.next_alert": "अगली चेतावनी",
+
   "brand": "मैंग्रोव मॉनिटर",
-  "badge": "भारत · 6 मैंग्रोव क्षेत्र",
+  "badge": "भारत · 8 मैंग्रोव क्षेत्र",
   "nav.dashboard": "डैशबोर्ड", "nav.live": "लाइव", "nav.map": "नक्शा", "nav.changes": "बदलाव", "nav.risk": "जोखिम",
   "nav.restore": "पुनर्स्थापन", "nav.analytics": "विश्लेषण", "nav.predict": "पूर्वानुमान", "nav.model": "मॉडल",
 
@@ -187,7 +267,7 @@ const HI: Dict = {
   "live.baseline_ready": "आधार-रेखा तैयार", "live.baseline_building": "आधार-रेखा बन रही है…",
   "live.feed": "चेतावनी सूची", "live.feed_sub": "नवीनतम पहले · {n} समाप्त चेतावनियाँ छिपी हैं",
   "live.no_alerts": "अभी कोई चेतावनी नहीं। उपग्रह पास प्रोसेस करने के लिए \"शुरू करें\" दबाएँ।",
-  "live.verify": "क्षति सत्यापित", "live.false_alarm": "गलत चेतावनी",
+  "live.verify": "क्षति सत्यापित", "live.false_alarm": "गलत चेतावनी", "live.review": "समीक्षा करें",
   "live.zones": "निगरानी क्षेत्र",
   "live.zones_desc": "किसी क्षेत्र में क्षति की पुष्टि होने पर टेलीग्राम संदेश पाएँ।",
   "live.zone_draw": "नक्शे पर क्षेत्र बनाएँ", "live.zone_cancel": "ड्रॉइंग रद्द करें",
@@ -218,6 +298,10 @@ const HI: Dict = {
   "alert.radar_before": "रडार, पहले", "alert.radar_after": "रडार, बाद में",
   "alert.no_image": "इस अवधि में उपयोगी चित्र नहीं", "alert.clear": "साफ़",
   "alert.ndvi": "ऑप्टिकल हरियाली (NDVI)", "alert.vh": "रडार बैकस्कैटर (VH, dB)", "alert.detected": "पता चला",
+  "desk.title": "डेस्क जाँच",
+  "desk.hint": "चेतावनी से पहले और बाद की तस्वीरों की तुलना करें, फिर समीक्षा नोट में स्रोत और तस्वीर की तारीख लिखें। सेंटिनल-2 इस अवधि की ≤ 30% बादल वाली सबसे हाल की तस्वीर खोलता है; मानसून में Wayback इस्तेमाल करें या तारीखें बढ़ाएँ।",
+  "desk.s2_before": "सेंटिनल-2: पहले", "desk.s2_after": "सेंटिनल-2: बाद में",
+  "desk.wayback": "Esri Wayback (तारीख सहित हाई-रेज़)", "desk.earth": "Google Earth",
 
   "report.kicker": "मैंग्रोव मॉनिटर · चेतावनी रिपोर्ट",
   "report.title": "संभावित मैंग्रोव क्षति, चेतावनी #{id}",
@@ -238,25 +322,14 @@ type Ctx = { lang: Lang; setLang: (l: Lang) => void };
 const LangContext = createContext<Ctx>({ lang: "en", setLang: () => {} });
 
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
+  // The site is English-only (the navbar language switch was removed). A choice saved by the old
+  // switch is cleared so no browser stays stuck in Marathi or Hindi.
   const [lang, setLangState] = useState<Lang>("en");
   useEffect(() => {
-    // ?lang=mr in a shared link wins (and is remembered); otherwise the saved choice
-    const fromUrl = new URLSearchParams(window.location.search).get("lang") as Lang | null;
-    if (fromUrl && fromUrl in DICTS) {
-      setLangState(fromUrl);
-      try { window.localStorage.setItem(KEY, fromUrl); } catch { /* storage blocked */ }
-      return;
-    }
-    try {
-      const saved = window.localStorage.getItem(KEY) as Lang | null;
-      if (saved && saved in DICTS) setLangState(saved);
-    } catch { /* storage blocked */ }
+    try { window.localStorage.removeItem(KEY); } catch { /* storage blocked */ }
   }, []);
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
-  const setLang = useCallback((l: Lang) => {
-    setLangState(l);
-    try { window.localStorage.setItem(KEY, l); } catch { /* storage blocked */ }
-  }, []);
+  const setLang = useCallback((l: Lang) => setLangState(l), []);
   return <LangContext.Provider value={{ lang, setLang }}>{children}</LangContext.Provider>;
 }
 

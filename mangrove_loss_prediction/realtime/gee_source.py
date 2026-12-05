@@ -34,6 +34,10 @@ GIRI_2000 = "LANDSAT/MANGROVE_FORESTS"
 
 CLEAR_THRESHOLD      = 0.6
 MIN_OBSERVED_FRACTION = 0.3    # a pass must see >=30% of the mangrove pixels
+# Cloud Score+ is published a day or two after the Sentinel-2 image. Without it every pixel is
+# masked and the pass would be recorded as 100% cloud (and never retried), so a new optical
+# pass waits for its Cloud Score+ layer, for at most this many days after acquisition.
+CS_PLUS_MAX_WAIT_DAYS = 5
 NODATA = -9999.0
 TILE   = 1024
 
@@ -106,12 +110,35 @@ class EarthEngineSceneSource:
     def _to_dates(millis: list) -> list:
         return sorted({datetime.fromtimestamp(t / 1000, tz=timezone.utc).date() for t in millis})
 
+    @staticmethod
+    def ready_optical_dates(s2_dates, cs_dates, seen, today: date,
+                            max_wait_days: int = CS_PLUS_MAX_WAIT_DAYS) -> list:
+        """
+        New Sentinel-2 days that can be processed now: those with their Cloud Score+ layer, or
+        older than `max_wait_days` (then processed as they are). A day still waiting holds back
+        every later optical day too, so optical passes reach the baseline in date order.
+        """
+        ready = []
+        for d in sorted(s2_dates):
+            if (d, SENTINEL_2) in seen:
+                continue
+            if d not in cs_dates and (today - d).days <= max_wait_days:
+                break
+            ready.append(d)
+        return ready
+
+    def _cs_plus_dates(self, since, until) -> set:
+        col = self.ee.ImageCollection(CS_PLUS).filterBounds(self.region).filterDate(since, until)
+        return set(self._to_dates(col.aggregate_array("system:time_start").getInfo()))
+
     def refresh(self):
-        """Queue any acquisition days not seen yet."""
+        """Queue any acquisition days not seen yet (optical ones once Cloud Score+ is out)."""
         since = self.start.isoformat()
         until = (date.today() + timedelta(days=1)).isoformat()
+        s2_dates = self._to_dates(self._s2(since, until).aggregate_array("system:time_start").getInfo())
         found = {
-            SENTINEL_2: self._to_dates(self._s2(since, until).aggregate_array("system:time_start").getInfo()),
+            SENTINEL_2: self.ready_optical_dates(s2_dates, self._cs_plus_dates(since, until),
+                                                 self._seen, date.today()),
             SENTINEL_1: self._to_dates(self._s1(since, until, self.s1_orbit)
                                        .aggregate_array("system:time_start").getInfo()),
         }

@@ -1,5 +1,9 @@
 # Mangrove Loss Prediction System
 
+> **Historical README.** This describes the original synthetic demo pipeline (`main.py`, `src/stage*`), which the
+> Model page keeps only as a labelled demo. The real-data system lives in `historical/` (GMW belt models, Sentinel-2
+> forward test, drift) and `realtime/` (live tracking). See the top-level `README.md` for how it works and the results.
+
 Mini-project for spatiotemporal change detection and risk prediction of mangrove loss in Mumbai/Thane Creek (2020-2025).
 
 ## Project Structure

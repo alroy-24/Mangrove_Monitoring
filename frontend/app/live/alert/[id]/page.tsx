@@ -5,7 +5,8 @@ import { useParams } from "next/navigation";
 import { ArrowLeft, Printer } from "lucide-react";
 import LiveMap from "@/components/live-map";
 import AlertEvidence from "@/components/alert-evidence";
-import { CrzNote, ModelRisk } from "@/components/alert-detail";
+import { CrzNote, DeskCheck, ModelRisk } from "@/components/alert-detail";
+import { TriageNote } from "@/components/triage";
 import { live } from "@/lib/api";
 import { fmtArea, fmtDate } from "@/components/live-alert-style";
 import { useApi } from "@/lib/use-api";
@@ -67,16 +68,23 @@ export default function AlertReportPage() {
 
       <CrzNote alert={a} />
       <ModelRisk alert={a} />
+      <TriageNote alert={a} />
 
       <div className="card p-3 break-inside-avoid">
         <LiveMap alerts={[a]} bounds={bounds} zones={[]} drawMode={false} onZoneDrawn={() => {}}
-                 selectedId={a.id} onSelect={() => {}} onReview={() => {}} />
+                 selectedId={a.id} onSelect={() => {}} onOpenReview={() => {}} />
       </div>
 
       <div className="card break-inside-avoid">
         <h2 className="font-semibold text-foreground mb-3">{t("report.evidence")}</h2>
         <AlertEvidence alert={a} autoLoad />
       </div>
+
+      {a.source === "earth_engine" && (
+        <div className="card print:hidden">
+          <DeskCheck alert={a} />
+        </div>
+      )}
 
       <p className="text-xs text-muted leading-relaxed">{t("report.footer")}</p>
     </div>

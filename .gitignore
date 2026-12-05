@@ -56,9 +56,11 @@ mangrove_loss_prediction/outputs/real/
 *.PDF
 *.pdf
 Mangrove_Project_Proposal.docx
+Seminar_Report_*.docx
 PROJECT_PROPOSAL.docx
 PROJECT_PROPOSAL.md
 PROJECT_EXPLAINED.docx
 PPT_SPEAKING_SCRIPT.md
 INTERVIEW_GUIDE.md
 DATA_SCIENTIST_INTERVIEW_GUIDE.md
+Mangrove_Sem8_Project_Proposal.*

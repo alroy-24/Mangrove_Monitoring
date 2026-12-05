@@ -17,9 +17,21 @@ function save(name: string, text: string, type: string) {
 const ALERT_COLS = ["id", "status", "source", "region", "lat", "lng", "area_ha", "confidence", "detected_by", "first_detected",
                     "confirmed_by", "confirmed_at", "reviewed_at", "review_note"] as const;
 
+// Automatic triage (backend/live/triage.py): category + what it measured
+const TRIAGE_COLS = ["triage", "triage_checked", "ndvi_before", "ndvi_now", "vh_before", "vh_now"] as const;
+
+function triageProps(a: LiveAlert): Record<(typeof TRIAGE_COLS)[number], string | number | null> {
+  const tr = a.triage;
+  return { triage: tr?.category ?? null, triage_checked: tr?.checked ?? null, ndvi_before: tr?.ndvi_before ?? null,
+           ndvi_now: tr?.ndvi_now ?? null, vh_before: tr?.vh_before ?? null, vh_now: tr?.vh_now ?? null };
+}
+
 function alertsCsv(alerts: LiveAlert[]) {
   const esc = (v: unknown) => (v == null ? "" : `"${String(v).replace(/"/g, '""')}"`);
-  return [ALERT_COLS.join(","), ...alerts.map((a) => ALERT_COLS.map((c) => esc(a[c])).join(","))].join("\n");
+  return [[...ALERT_COLS, ...TRIAGE_COLS].join(","), ...alerts.map((a) => {
+    const tr = triageProps(a);
+    return [...ALERT_COLS.map((c) => esc(a[c])), ...TRIAGE_COLS.map((c) => esc(tr[c]))].join(",");
+  })].join("\n");
 }
 
 function alertsGeoJson(alerts: LiveAlert[]) {
@@ -27,7 +39,7 @@ function alertsGeoJson(alerts: LiveAlert[]) {
     type: "FeatureCollection",
     features: alerts.map((a) => ({
       type: "Feature",
-      properties: Object.fromEntries(ALERT_COLS.map((c) => [c, a[c]])),
+      properties: { ...Object.fromEntries(ALERT_COLS.map((c) => [c, a[c]])), ...triageProps(a) },
       geometry: {
         type: "Polygon",
         coordinates: [[[a.lng_min, a.lat_min], [a.lng_max, a.lat_min], [a.lng_max, a.lat_max], [a.lng_min, a.lat_max], [a.lng_min, a.lat_min]]],

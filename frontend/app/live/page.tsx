@@ -1,13 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Radar, Play, Pause, RotateCcw, Satellite, CloudRain, CircleCheck, CircleX, Bell } from "lucide-react";
+import { Radar, Play, Pause, RotateCcw, Satellite, CloudRain, CircleCheck, Bell, ListChecks, ArrowRight } from "lucide-react";
 import LiveMap from "@/components/live-map";
 import AlertDetail from "@/components/alert-detail";
 import RiskCheckCard from "@/components/risk-check-card";
+import { TRIAGE_KEYS, TRIAGE_STYLE, TriageBadge, byReviewOrder, triageKey } from "@/components/triage";
+import type { TriageKey } from "@/components/triage";
 import { live } from "@/lib/api";
 import type {
-  LiveAlert, LiveMode, LiveRegion, LiveRegionState, LiveScene, LiveStatus, TelegramStatus, WatchZone, ZoneBounds,
+  LiveAlert, LiveMode, LiveRegion, LiveRegionState, LiveScene, LiveStatus, TelegramStatus, TriageStatus, WatchZone,
+  ZoneBounds,
 } from "@/lib/api";
 import { STATUS_META, fmtArea, fmtDate } from "@/components/live-alert-style";
 import { LANGS, useLang, useT } from "@/lib/i18n";
@@ -25,6 +28,11 @@ const SPEEDS = [
 ];
 
 type Connection = "connecting" | "live" | "reconnecting";
+type FeedView = "newest" | "queue";
+
+/** Real alerts the automatic triage looks at (it skips pending and expired ones). */
+const hasTriage = (a: LiveAlert) =>
+  a.source === "earth_engine" && (a.status === "confirmed" || a.status === "verified" || a.status === "false_alarm");
 
 const REGION_DOT: Record<LiveRegionState, string> = {
   up_to_date: "bg-accent", backfill: "bg-warning", preparing: "bg-warning animate-pulse",
@@ -45,8 +53,21 @@ export default function LivePage() {
   const [telegram, setTelegram]     = useState<TelegramStatus | null>(null);
   const [drawMode, setDrawMode]     = useState(false);
   const [region, setRegion]         = useState<string | null>(null);   // null = all tracked regions
+  const [loaded, setLoaded]         = useState(false);                 // first full alert list received
+  const [feedView, setFeedView]     = useState<FeedView>("newest");
+  const [queueFilter, setQueueFilter] = useState<TriageKey | null>(null);  // null = every category
+  const [triage, setTriage]         = useState<TriageStatus | null>(null);
   const regionRef = useRef<string | null>(null);
   regionRef.current = region;
+  const detailRef = useRef<HTMLDivElement>(null);
+  const scrollToDetail = useRef(false);
+  const deepLinkDone = useRef(false);
+
+  /** Select an alert and bring its review panel (evidence, desk check, note) into view. */
+  const openReview = useCallback((id: number) => {
+    scrollToDetail.current = true;
+    setSelectedId(id);
+  }, []);
 
   // Full state reload — runs on mount and every time the stream (re)connects,
   // so nothing is missed while the connection was down.
@@ -60,10 +81,12 @@ export default function LivePage() {
       setScenes(sc.scenes);
       setZones(zs.zones);
       setTelegram(tg);
+      setLoaded(true);
       setError(null);
     } catch {
       setError("Cannot reach the backend — is it running?");
     }
+    live.triage().then(setTriage).catch(() => setTriage(null));
   }, []);
 
   useEffect(() => {
@@ -83,6 +106,7 @@ export default function LivePage() {
     });
     es.addEventListener("zones", e => setZones(JSON.parse((e as MessageEvent).data)));
     es.addEventListener("telegram", e => setTelegram(JSON.parse((e as MessageEvent).data)));
+    es.addEventListener("triage", e => setTriage(JSON.parse((e as MessageEvent).data)));
     es.addEventListener("reset", e => {
       setStatus(JSON.parse((e as MessageEvent).data));
       setAlerts({});
@@ -113,6 +137,37 @@ export default function LivePage() {
     [alerts, region],
   );
   const feed = alertList.filter(a => a.status !== "expired").slice(0, 40);
+
+  // Review queue: confirmed real alerts, most likely real loss first (automatic triage)
+  const queueAll = useMemo(
+    () => alertList.filter(a => a.source === "earth_engine" && a.status === "confirmed").sort(byReviewOrder),
+    [alertList],
+  );
+  const queueCounts = useMemo(() => {
+    const c = Object.fromEntries(TRIAGE_KEYS.map(k => [k, 0])) as Record<TriageKey, number>;
+    for (const a of queueAll) c[triageKey(a)] += 1;
+    return c;
+  }, [queueAll]);
+  const queue = queueFilter ? queueAll.filter(a => triageKey(a) === queueFilter) : queueAll;
+
+  // Deep link: /live?alert=<id> opens that alert's review panel (reviewed alerts open their report).
+  useEffect(() => {
+    if (deepLinkDone.current || !loaded) return;
+    deepLinkDone.current = true;
+    const id = Number(new URLSearchParams(window.location.search).get("alert"));
+    if (!id) return;
+    const a = alerts[id];
+    if (!a) { window.location.assign(`/live/alert/${id}`); return; }
+    if (a.region) setRegion(a.region);
+    openReview(id);
+  }, [alerts, loaded, openReview]);
+
+  useEffect(() => {
+    if (selectedId != null && scrollToDetail.current) {
+      scrollToDetail.current = false;
+      detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [selectedId]);
 
   async function control(action: "start" | "pause" | "reset", mode?: LiveMode) {
     try {
@@ -172,6 +227,24 @@ export default function LivePage() {
   const ev = status?.evaluation;
   const info = current ?? status?.region;
   const isReal = status?.mode === "earth_engine";
+  const feedMode: FeedView = isReal ? feedView : "newest";
+  const shownList = feedMode === "queue" ? queue : feed;
+  const hasNext = isReal && queue.some(a => a.id !== selectedId);
+
+  /** Open the next alert in the (filtered) review queue: the one after the open alert, else the first. */
+  function openNext() {
+    const i = queue.findIndex(a => a.id === selectedId);
+    const next = i >= 0 ? queue[i + 1] ?? queue.find(a => a.id !== selectedId) : queue[0];
+    if (!next) return;
+    setFeedView("queue");
+    openReview(next.id);
+  }
+
+  function chooseFilter(k: TriageKey | null) {
+    setQueueFilter(prev => (prev === k ? null : k));
+    setFeedView("queue");
+  }
+
   const shownError = error ?? (status?.last_error ? `Monitor stopped: ${status.last_error}` : null);
 
   return (
@@ -203,7 +276,7 @@ export default function LivePage() {
 
       {/* Controls + clock */}
       <div className="card flex flex-wrap items-center gap-6">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {status?.running ? (
             <button className="btn-outline flex items-center gap-1.5" onClick={() => control("pause")}>
               <Pause className="w-4 h-4" /> {t("live.pause")}
@@ -300,6 +373,52 @@ export default function LivePage() {
         ))}
       </div>
 
+      {/* Review queue (real data): automatic triage of confirmed alerts */}
+      {isReal && (
+        <div className="card">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="font-semibold text-foreground flex items-center gap-2">
+                <ListChecks className="w-4 h-4 text-accent" /> {t("live.queue")}
+              </h2>
+              <p className="text-xs text-muted mt-0.5">
+                {!loaded ? "…" : queueAll.length ? t("live.queue_sub", { n: queueAll.length }) : t("live.queue_done")}
+              </p>
+            </div>
+            <button className="btn-primary flex items-center gap-1.5 disabled:opacity-50"
+                    disabled={!queue.length} onClick={openNext}>
+              {t("live.queue_next")} <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+          {queueAll.length > 0 && (
+            <div className="flex flex-wrap gap-2 mt-3" role="radiogroup" aria-label={t("triage.title")}>
+              <button role="radio" aria-checked={queueFilter === null} onClick={() => chooseFilter(null)}
+                      className={`text-xs font-medium px-2.5 py-1 rounded-full border ${queueFilter === null
+                        ? "bg-accent text-white border-accent" : "bg-white text-foreground border-border hover:bg-gray-50"}`}>
+                {t("live.queue_all")} <b className="tabular-nums">{queueAll.length}</b>
+              </button>
+              {TRIAGE_KEYS.filter(k => queueCounts[k] > 0).map(k => (
+                <button key={k} role="radio" aria-checked={queueFilter === k} onClick={() => chooseFilter(k)}
+                        title={t(`triage.desc.${k}`)}
+                        className={`text-xs font-medium px-2.5 py-1 rounded-full ${TRIAGE_STYLE[k]} ${queueFilter === k
+                          ? "ring-2 ring-accent ring-offset-1" : "hover:opacity-80"}`}>
+                  {t(`triage.cat.${k}`)} <b className="tabular-nums">{queueCounts[k]}</b>
+                </button>
+              ))}
+            </div>
+          )}
+          {triage?.running ? (
+            <p className="text-xs text-muted mt-3 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-accent animate-pulse" />
+              {t("live.triage_progress", { done: triage.done, todo: triage.todo })}
+            </p>
+          ) : triage && !triage.available ? (
+            <p className="text-xs text-warning mt-3">{t("live.triage_off")}</p>
+          ) : null}
+          <p className="text-[11px] text-muted mt-2">{t("triage.note")}</p>
+        </div>
+      )}
+
       {/* Map + feed */}
       <div className="grid lg:grid-cols-3 gap-6">
         <div className="card p-3 lg:col-span-2">
@@ -318,7 +437,7 @@ export default function LivePage() {
             onZoneDrawn={zoneDrawn}
             selectedId={selectedId}
             onSelect={setSelectedId}
-            onReview={review}
+            onOpenReview={openReview}
           />
           <div className="flex flex-wrap gap-4 text-xs text-muted mt-3 px-2">
             {(["pending", "confirmed", "verified", "false_alarm"] as const).map(s => (
@@ -332,14 +451,33 @@ export default function LivePage() {
 
         <div className="card p-0 flex flex-col max-h-[600px]">
           <div className="px-5 pt-5 pb-3 border-b border-border">
-            <h2 className="font-semibold text-foreground">{t("live.feed")}</h2>
-            <p className="text-xs text-muted">{t("live.feed_sub", { n: counts?.expired ?? 0 })}</p>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-semibold text-foreground">{t("live.feed")}</h2>
+              {isReal && (
+                <div className="flex rounded-lg border border-border overflow-hidden text-xs" role="tablist">
+                  {(["newest", "queue"] as const).map(v => (
+                    <button key={v} role="tab" aria-selected={feedMode === v} onClick={() => setFeedView(v)}
+                            className={`px-2.5 py-1 font-medium ${feedMode === v ? "bg-accent text-white" : "text-foreground hover:bg-gray-50"}`}>
+                      {t(v === "newest" ? "live.view_newest" : "live.view_queue")}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <p className="text-xs text-muted">
+              {feedMode === "queue"
+                ? queueFilter ? `${t(`triage.cat.${queueFilter}`)} · ${queue.length}` : t("live.queue_sub", { n: queueAll.length })
+                : t("live.feed_sub", { n: counts?.expired ?? 0 })}
+            </p>
           </div>
           <div className="overflow-y-auto divide-y divide-border">
-            {feed.length === 0 && (
-              <p className="text-sm text-muted p-5">{t("live.no_alerts")}</p>
+            {shownList.length === 0 && (
+              <p className="text-sm text-muted p-5">
+                {feedMode === "queue" ? (!loaded ? "…" : queueAll.length ? t("live.queue_empty") : t("live.queue_done"))
+                  : t("live.no_alerts")}
+              </p>
             )}
-            {feed.map(a => (
+            {shownList.map(a => (
               <div
                 key={a.id}
                 onClick={() => setSelectedId(a.id)}
@@ -359,16 +497,15 @@ export default function LivePage() {
                   {a.confirmed_by && a.confirmed_by !== a.detected_by ? ` → ${a.confirmed_by}` : ""}
                   {" "}· ~{fmtArea(a.area_ha)} ha · {Math.round(a.confidence * 100)}%
                 </p>
-                {(a.status === "pending" || a.status === "confirmed") && (
-                  <div className="flex gap-3 mt-2">
-                    <button className="text-xs font-medium text-accent flex items-center gap-1 hover:underline"
-                            onClick={e => { e.stopPropagation(); review(a.id, "verified"); }}>
-                      <CircleCheck className="w-3.5 h-3.5" /> {t("live.verify")}
-                    </button>
-                    <button className="text-xs font-medium text-muted flex items-center gap-1 hover:underline"
-                            onClick={e => { e.stopPropagation(); review(a.id, "false_alarm"); }}>
-                      <CircleX className="w-3.5 h-3.5" /> {t("live.false_alarm")}
-                    </button>
+                {(hasTriage(a) || a.status === "pending" || a.status === "confirmed") && (
+                  <div className="flex flex-wrap items-center gap-3 mt-2">
+                    {hasTriage(a) && <TriageBadge alert={a} />}
+                    {(a.status === "pending" || a.status === "confirmed") && (
+                      <button className="text-xs font-medium text-accent flex items-center gap-1 hover:underline"
+                              onClick={e => { e.stopPropagation(); openReview(a.id); }}>
+                        <CircleCheck className="w-3.5 h-3.5" /> {t("live.review")}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -378,7 +515,10 @@ export default function LivePage() {
       </div>
 
       {selected && (
-        <AlertDetail key={selected.id} alert={selected} onReview={review} onClose={() => setSelectedId(null)} />
+        <div ref={detailRef} className="scroll-mt-4">
+          <AlertDetail key={selected.id} alert={selected} onReview={review} onClose={() => setSelectedId(null)}
+                       onNext={hasNext ? openNext : undefined} />
+        </div>
       )}
 
       {/* Watch zones */}

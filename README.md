@@ -3,7 +3,7 @@
 # Mangrove Monitor
 ### Forecasting, explaining and catching mangrove loss along India's coasts
 
-**Global Mangrove Watch history at 30 m for India's six main mangrove belts, updated to 2026 with
+**Global Mangrove Watch history at 30 m for India's eight mangrove belts, updated to 2026 with
 Sentinel-2, a 2026→27 loss-risk
 forecast for every mangrove pixel with the reasons behind it, restoration sites, and
 near-real-time Sentinel-1/2 alerts with evidence imagery and Telegram notifications.**
@@ -25,11 +25,11 @@ near-real-time Sentinel-1/2 alerts with evidence imagery and Telegram notificati
 
 | | |
 |---|---|
-| **History** | Mangrove extent 1996–2020 (Global Mangrove Watch v3) at 30 m for 25 regions in 6 belts: Konkan coast, Gulf of Kachchh, Sundarbans, Godavari–Krishna, Bhitarkanika–Mahanadi, Andaman Islands. Gross loss and gain per period, and what replaced lost mangrove. |
+| **History** | Mangrove extent 1996–2020 (Global Mangrove Watch v3) at 30 m for 34 regions in 8 belts: Konkan coast, Gulf of Kachchh, Sundarbans, Godavari–Krishna, Bhitarkanika–Mahanadi, Andaman Islands, South-west coast (Goa, Karnataka, Kerala) and Tamil Nadu coast. Gross loss and gain per period, and what replaced lost mangrove. |
 | **Forecast** | One model per belt gives every mangrove pixel its chance of being lost within a year, judged on a year, regions and belts it never saw, and against Sentinel-2 imagery after 2020. |
 | **Explanations** | Click any pixel or draw a zone: TreeSHAP shows which factors raise or lower the risk (distance to the edge, recent loss nearby, built-up land, water history, …). |
 | **Restoration** | Former mangrove that is not now built-up or open water, scored and ranked into sites (CSV export). |
-| **Live alerts** | Six regions, one per belt (the one with the highest forecast loss), about 126,000 ha of mangrove. Every Sentinel-2 (optical) and Sentinel-1 (radar) pass is compared with a rolling per-pixel baseline; confirmed losses reach Telegram. Each alert has before/after imagery, a 12-month signal history with automatic hints, a CRZ-IA note and a printable report. |
+| **Live alerts** | Eight regions, one per belt (the one with the highest forecast loss), about 134,000 ha of mangrove. Every Sentinel-2 (optical) and Sentinel-1 (radar) pass is compared with a rolling per-pixel baseline; confirmed losses reach Telegram. Each alert has before/after imagery, a 12-month signal history with automatic hints, a CRZ-IA note and a printable report. An automatic check sorts confirmed alerts into a review queue (canopy dropped → check first; no canopy before → likely false alarm). |
 | **For field staff** | Live page, alert reports and Telegram messages in English, मराठी and हिंदी; optional "Ask the data" assistant. |
 
 ![Dashboard](docs/screenshots/dashboard.png)
@@ -52,14 +52,21 @@ The timeline runs **1996–2026**: GMW v3 maps to 2020, then GMW 2020 minus the 
 | Godavari–Krishna | 34,048 ha | 33,478 ha | 0.943 | 0.937 | 80% | 0.81 | 0.89–0.95 (0.77–0.78) | 377 ha (238–588) |
 | Bhitarkanika–Mahanadi | 17,727 ha | 17,533 ha | 0.850 | 0.756 | 55% | 0.73 | 0.87–0.97 (0.79–0.81) | 160 ha (45–729) |
 | Andaman Islands | 56,027 ha | 55,987 ha | 0.958 | 0.956 | 90% | 0.93* | 0.88–0.96 (0.86–0.93) | 409 ha (142–720) |
+| South-west coast (Goa, Karnataka, Kerala) | 8,348 ha | 8,168 ha | 0.863 | 0.735 | 48% | 0.71 | 0.67–0.84 (0.50–0.73) | 70 ha (12–253) |
+| Tamil Nadu coast | 5,492 ha | 5,323 ha | 0.803 | 0.718 | 38% | 0.65 | 0.78–0.88 (0.49–0.61) | 257 ha (102–540) |
 
-- Random cross-validation overstates skill by up to **+0.12 AUC**; a model trained on the other five
+- Random cross-validation overstates skill by up to **+0.12 AUC**; a model trained on the other seven
   belts stays within **0.05 AUC** of each belt's own model.
+- **The two southern belts (added 2026-11-18) are the weakest.** They are small (about 8,200 and 5,300 ha) and their
+  GMW maps are noisy: in the South-west coast the simple "near recent loss" rule (0.91) beats the model (0.86) on the
+  held-out year, and Tamil Nadu's map of Muthupet's sparse scrub swings by 15–20% between single years (so its
+  "−45% since 1996" is map instability, not a measured trend). Refreshing with Sentinel-2 still helps most there
+  (Tamil Nadu 0.78–0.88 vs 0.49–0.61). Read both as indicative.
 - A U-Net with ~2 km of spatial context matches XGBoost (within 0.025 AUC); XGBoost stays the
   forecaster because every pixel's risk is explained with TreeSHAP. (U-Net numbers are from the run before the
   2026-10-01 feature fix below.)
 - The forward test uses loss seen by Sentinel-2 in 2021–22, a different sensor from the training
-  maps, scored on all 25 regions; it beats a simple edge-distance rule in 4 of 6 belts (not Sundarbans or
+  maps, scored on all 34 regions; it beats a simple edge-distance rule in 6 of 8 belts (not Sundarbans or
   Bhitarkanika, where edge erosion is most of the loss). Its misses are mostly large planned clearings.
   *Andaman: only 31 lost pixels, indicative.
 - **Drift check to 2026** (`python -m historical.drift`): the 2020 forecast ages slowly (Sundarbans 0.84 → 0.76,
@@ -104,7 +111,7 @@ optionally `ANTHROPIC_API_KEY` for the assistant. Ports 8000/8001 are left free 
 
 ```bash
 cd mangrove_loss_prediction
-python -m historical.run --download          # GMW + GHSL + JRC water + NASADEM for all 25 regions (resumable)
+python -m historical.run --download          # GMW + GHSL + JRC water + NASADEM for all 34 regions (resumable)
 python -m historical.run                     # one model per belt -> outputs/real/
 python -m historical.run --national          # cross-belt transfer
 python -m historical.sentinel --download --belts all && python -m historical.sentinel --belts all
@@ -139,7 +146,7 @@ flowchart LR
 
 ```
 mangrove_loss_prediction/
-  regions.py            25 regions in 6 belts (boxes around the GMW 2020 extent)
+  regions.py            34 regions in 8 belts (boxes around the GMW 2020 extent)
   ee_auth.py            Earth Engine login: laptop credentials or a service-account key
   historical/           real-data pipeline: store, gmw, features, model, outputs, national,
                         sentinel, cnn, report, run
@@ -148,7 +155,7 @@ mangrove_loss_prediction/
 backend/
   api.py                FastAPI app (+ demo endpoints)
   historical_routes.py  /api/real/*: index, belts, overlays, pixel, zone-query, predict, sites, analytics
-  live/                 /api/live/*: monitor, store (SQLite), evidence, zones, Telegram, messages
+  live/                 /api/live/*: monitor, store (SQLite), evidence, triage, zones, Telegram, messages
   assistant.py          /api/assistant/*: optional Claude-backed Q&A over the data
   valuation.py          carbon and ecosystem-service constants
 frontend/               Next.js 14 app (lib/api.ts typed client, lib/i18n.tsx EN/MR/HI)
@@ -170,6 +177,7 @@ PROGRESS.md             running log of the upgrade
 | `GET /api/real/tiles/{slug}/risk.tif` | forecast GeoTIFF (EPSG:4326) |
 | `GET /api/live/stream` | Server-Sent Events: passes, alerts, status |
 | `GET /api/live/alerts/{id}/evidence` | before/after chips, signal series, hints |
+| `GET /api/live/triage` | progress of the automatic alert check (each alert carries its `triage`) |
 | `GET /api/live/risk-check` | how live alerts compare with the forecast |
 
 Interactive docs at `http://localhost:8002/docs`.
@@ -182,9 +190,12 @@ Interactive docs at `http://localhost:8002/docs`.
   years, so the useful output is the ranking.
 - GMW's own mapping errors become label noise; GHSL (100 m) misses small encroachments.
 - Carbon and ₹ values use literature constants per hectare; areas are measured.
-- Country borders follow LSIB approximately; small patches outside the 25 boxes are not covered.
-- Live tracking watches six regions (`LIVE_REGIONS` in `backend/.env`), not all 25: each region adds Earth Engine
+- Country borders follow LSIB approximately; patches outside the 34 boxes are not covered (mainly the Gulf of
+  Khambhat and south Gujarat, Kasaragod and the Nicobar Islands).
+- Live tracking watches eight regions (`LIVE_REGIONS` in `backend/.env`), not all 34: each region adds Earth Engine
   quota and backfill time. The detector was tuned on the Mumbai creeks only; false-alarm rates elsewhere are not yet measured.
+- The automatic alert check (`backend/live/triage.py`) uses fixed NDVI and radar thresholds checked against one desk
+  review (2026-11-18); it orders the review queue and does not replace it.
 - Marathi/Hindi translations should be reviewed by native speakers.
 
 ## Deployment

@@ -79,7 +79,8 @@ if os.getenv("LIVE_REGION"):
 # its belt. Override with LIVE_REGIONS=<slug>,<slug>,... (LIVE_REGION=<slug> tracks just one).
 # Each region keeps its own saved state, so adding one leaves the others' alerts untouched.
 LIVE_REGIONS = ["mumbai_thane_creeks", "kori_creek_north", "sundarbans_central",
-                "krishna_mouth", "bhitarkanika", "north_andaman"]
+                "krishna_mouth", "bhitarkanika", "north_andaman",
+                "goa_estuaries", "muthupet"]          # southern belts added 2026-11-18
 if os.getenv("LIVE_REGIONS"):
     LIVE_REGIONS = [s.strip() for s in os.environ["LIVE_REGIONS"].split(",") if s.strip()]
 elif os.getenv("LIVE_REGION"):

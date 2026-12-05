@@ -17,10 +17,12 @@ from pydantic import BaseModel, Field
 
 import config
 import regions
+from . import evidence as evidence_mod
 from .evidence import EvidenceError, EvidenceService, assess
 from .monitor import EARTH_ENGINE, LiveMonitor
 from .store import ALERT_STATUSES, AlertStore
 from .telegram import TelegramBot
+from .triage import TriageService
 from .zones import ZoneService
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -28,6 +30,7 @@ PROJECT_DIR = BACKEND_DIR.parent / "mangrove_loss_prediction"
 DB_PATH     = BACKEND_DIR / "data" / "live_alerts.db"
 STATE_DIR   = BACKEND_DIR / "data" / "live_state"          # one <region>.pkl per tracked region
 EVIDENCE_DIR = BACKEND_DIR / "data" / "evidence"
+TRIAGE_PATH  = BACKEND_DIR / "data" / "triage.json"       # automatic alert triage results
 
 # Streams are closed after this long; EventSource reconnects and the client
 # resyncs. Bounds how long a shutdown can wait on open connections
@@ -42,7 +45,9 @@ _monitor: Optional[LiveMonitor] = None
 
 _zones: Optional[ZoneService] = None
 _evidence: Optional[EvidenceService] = None
+_triage: Optional[TriageService] = None
 _telegram_task: Optional[asyncio.Task] = None
+_triage_task: Optional[asyncio.Task] = None
 
 
 def _legacy_tile() -> Optional[str]:
@@ -54,7 +59,8 @@ def _legacy_tile() -> Optional[str]:
 
 
 def annotate(alert: dict) -> dict:
-    """Real alerts: the risk the model gave these pixels, and their coastal-regulation status."""
+    """Real alerts: the risk the model gave these pixels, their coastal-regulation status and
+    the automatic triage (None until checked)."""
     if alert["source"] != EARTH_ENGINE:
         return alert
     try:
@@ -64,11 +70,12 @@ def annotate(alert: dict) -> dict:
         risk = None
     # The tracker only watches GMW 2020 mangrove pixels, so every real alert lies in mapped
     # mangrove: CRZ-IA under the CRZ Notification 2019.
-    return {**alert, "model_risk": risk, "in_mapped_mangrove": True}
+    triage = _triage.get(alert["id"]) if _triage is not None else None
+    return {**alert, "model_risk": risk, "in_mapped_mangrove": True, "triage": triage}
 
 
 def get_monitor() -> LiveMonitor:
-    global _monitor, _zones, _evidence
+    global _monitor, _zones, _evidence, _triage
     if _monitor is None:
         _monitor = LiveMonitor(
             AlertStore(DB_PATH, legacy_region=_legacy_tile()), PROJECT_DIR, STATE_DIR,
@@ -77,9 +84,21 @@ def get_monitor() -> LiveMonitor:
         )
         _monitor.annotate = annotate
         _zones = ZoneService(_monitor.store, TelegramBot(os.getenv("TELEGRAM_BOT_TOKEN")), _monitor._publish)
-        _monitor.on_confirmed = _zones.alert_confirmed
-        _evidence = EvidenceService(EVIDENCE_DIR, _monitor.ee_project, lambda a: _monitor.s1_orbit_for(a.get("region")))
+        orbit_fn = lambda a: _monitor.s1_orbit_for(a.get("region"))  # noqa: E731
+        _evidence = EvidenceService(EVIDENCE_DIR, _monitor.ee_project, orbit_fn)
+        _triage = TriageService(TRIAGE_PATH, _monitor.ee_project, _monitor.store, orbit_fn=orbit_fn,
+                                ee_lock=evidence_mod._lock, publish=_monitor._publish, annotate=annotate)
+        _monitor.on_confirmed = _alert_confirmed
     return _monitor
+
+
+def _alert_confirmed(alert: dict):
+    """New confirmation: watch-zone messages, then triage it soon."""
+    try:
+        _zones.alert_confirmed(alert)
+    finally:
+        if alert.get("source") == EARTH_ENGINE:
+            _triage.wake()
 
 
 def get_zones() -> ZoneService:
@@ -88,16 +107,20 @@ def get_zones() -> ZoneService:
 
 
 async def on_startup():
-    """Restore saved real-data tracking (resuming it if it was running) and start Telegram linking."""
-    global _telegram_task
+    """Restore saved real-data tracking (resuming it if it was running), start Telegram linking
+    and the automatic triage of confirmed alerts (needs Earth Engine)."""
+    global _telegram_task, _triage_task
     get_monitor().resume_saved()
     if _zones.bot.configured:
         _telegram_task = asyncio.create_task(_zones.poll_forever())
+    if _triage.available:
+        _triage_task = asyncio.create_task(_triage.run_forever())
 
 
 async def on_shutdown():
-    if _telegram_task:
-        _telegram_task.cancel()
+    for task in (_telegram_task, _triage_task):
+        if task:
+            task.cancel()
 
 
 class StartRequest(BaseModel):
@@ -246,6 +269,13 @@ def live_evidence_chip(alert_id: int, name: str):
     if not path.exists():
         raise HTTPException(status_code=404, detail="Image not available")
     return FileResponse(str(path), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.get("/triage")
+def live_triage():
+    """Progress of the automatic alert triage (categories come with each alert)."""
+    get_monitor()
+    return _triage.status()
 
 
 @router.get("/risk-check")

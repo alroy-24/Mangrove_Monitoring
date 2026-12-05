@@ -9,8 +9,10 @@ trained and evaluated on; every tile of the belt gets its own forecast maps.
 Boxes were drawn around the Global Mangrove Watch 2020 extent (surveyed at
 100 m). Tiles on a land border mask out the neighbouring country's side
 (`border`), using LSIB boundaries (approximate along border rivers).
-Not covered: small patches outside these boxes (e.g. Goa, Karnataka, Kerala,
-Tamil Nadu, the Nicobar Islands).
+The two southern belts (added 2026-11-18) were drawn around the GMW 2020 clusters
+in Goa, Karnataka, Kerala and Tamil Nadu (Sri Lanka kept out of every box).
+Not covered: small patches outside these boxes (e.g. the Gulf of Khambhat and
+south Gujarat, Kasaragod, the Nicobar Islands).
 """
 
 BELTS = [
@@ -20,6 +22,8 @@ BELTS = [
     {"key": "godavari_krishna", "name": "Godavari–Krishna deltas", "state": "Andhra Pradesh", "coast": "East"},
     {"key": "bhitarkanika", "name": "Bhitarkanika–Mahanadi", "state": "Odisha", "coast": "East"},
     {"key": "andaman", "name": "Andaman Islands", "state": "Andaman & Nicobar", "coast": "Islands"},
+    {"key": "southwest_coast", "name": "South-west coast", "state": "Goa, Karnataka & Kerala", "coast": "West"},
+    {"key": "tamil_nadu", "name": "Tamil Nadu coast", "state": "Tamil Nadu", "coast": "East"},
 ]
 
 
@@ -62,6 +66,17 @@ TILES = [
     _tile("baratang", "Middle Andaman south (Baratang)", "andaman", (12.00, 12.40), (92.60, 93.20)),
     _tile("south_andaman", "South Andaman & Havelock", "andaman", (11.35, 12.00), (92.40, 93.10)),
     _tile("little_andaman", "Little Andaman", "andaman", (10.50, 11.10), (92.20, 92.65)),
+    # South-west coast, north to south (Goa starts where Sindhudurg ends, 15.73 N)
+    _tile("goa_estuaries", "Goa (Mandovi–Zuari–Chapora)", "southwest_coast", (14.95, 15.73), (73.68, 74.10)),
+    _tile("uttara_kannada", "Uttara Kannada (Karwar–Kumta–Honnavar)", "southwest_coast", (14.10, 14.95), (74.05, 74.50)),
+    _tile("udupi_kundapura", "Udupi–Kundapura estuaries", "southwest_coast", (12.80, 13.90), (74.60, 74.95)),
+    _tile("kannur", "Kannur (Valapattanam–Kuppam)", "southwest_coast", (11.70, 12.20), (75.15, 75.45)),
+    _tile("kochi", "Kochi (Vembanad backwaters)", "southwest_coast", (9.75, 10.30), (76.15, 76.40)),
+    # Tamil Nadu, north to south (Palk Bay box stops at 79.40 E, west of Sri Lanka's islands)
+    _tile("pichavaram", "Pichavaram (Vellar–Coleroon)", "tamil_nadu", (11.20, 11.55), (79.65, 79.90)),
+    _tile("muthupet", "Muthupet & Point Calimere", "tamil_nadu", (10.15, 10.45), (79.15, 79.90)),
+    _tile("palk_bay", "Palk Bay (Rameswaram–Mandapam)", "tamil_nadu", (9.15, 9.90), (78.85, 79.40)),
+    _tile("thoothukudi", "Thoothukudi (Punnakayal)", "tamil_nadu", (8.50, 8.85), (78.00, 78.25)),
 ]
 
 BY_SLUG = {t["slug"]: t for t in TILES}

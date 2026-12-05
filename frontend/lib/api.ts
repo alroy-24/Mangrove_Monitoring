@@ -407,6 +407,24 @@ export type LiveAlert = {
   // Real-data alerts only
   model_risk?: { tile: string; mangrove_px: number; mean_risk?: number; max_risk?: number; zone?: RiskZoneName } | null;
   in_mapped_mangrove?: boolean;
+  triage?: AlertTriage | null;  // automatic check of confirmed/reviewed alerts; null until checked
+};
+
+// Automatic triage (backend/live/triage.py), in review order
+export type TriageCategory = "canopy_drop" | "radar_low" | "unclear" | "radar_ok" | "no_change" | "no_canopy_before";
+export type AlertTriage = {
+  category: TriageCategory;
+  checked: string;              // YYYY-MM-DD
+  ndvi_before: number | null; n_before: number;
+  ndvi_now: number | null; n_now: number;
+  vh_before: number | null; n_vh_before: number;
+  vh_now: number | null; n_vh_now: number;
+  orbit: string | null;
+  windows: Record<"before" | "now" | "radar_before" | "radar_now", [string, string]>;  // inclusive dates
+};
+export type TriageStatus = {
+  available: boolean; checked: number; running: boolean; done: number; todo: number; failed: number;
+  last_error: string | null; last_run: string | null;
 };
 
 export type EvidenceChip = {
@@ -532,6 +550,7 @@ export const live = {
   alerts:  (limit = 3000, active = true) => get<{ alerts: LiveAlert[] }>(`/api/live/alerts?limit=${limit}&active=${active}`),
   alert:   (id: number) => get<LiveAlert>(`/api/live/alerts/${id}`),
   evidence: (id: number) => get<Evidence>(`/api/live/alerts/${id}/evidence`),
+  triage:  () => get<TriageStatus>("/api/live/triage"),
   riskCheck: (region?: string | null) =>
     get<RiskCheck>(`/api/live/risk-check${region ? `?region=${encodeURIComponent(region)}` : ""}`),
   scenes:  (limit = 12, region?: string | null) =>

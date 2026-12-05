@@ -11,7 +11,7 @@ import { BELT_COLOR } from "@/lib/belts";
 import { useApi, fmtHa } from "@/lib/use-api";
 
 const QUICK_LINKS = [
-  { href: "/live", icon: Radar, title: "Live alerts", desc: "Sentinel-1/2 passes over six regions, one per belt, checked for new clearing every 6 hours.", color: "bg-red-50 text-danger" },
+  { href: "/live", icon: Radar, title: "Live alerts", desc: "Sentinel-1/2 passes over eight regions, one per belt, checked for new clearing every 6 hours.", color: "bg-red-50 text-danger" },
   { href: "/map", icon: Map, title: "Interactive map", desc: "30 m risk, extent and change for every belt. Click a pixel to see why it is at risk.", color: "bg-blue-50 text-blue-600" },
   { href: "/changes", icon: TrendingDown, title: "Change", desc: "Gross loss and gain between Global Mangrove Watch maps, and what replaced lost mangrove.", color: "bg-accent-light text-accent" },
   { href: "/risk", icon: AlertTriangle, title: "Risk", desc: "Next-year loss forecast per belt and region, with the drivers behind high-risk pixels.", color: "bg-warning-light text-warning" },
@@ -19,6 +19,20 @@ const QUICK_LINKS = [
   { href: "/analytics", icon: FlaskConical, title: "Analytics", desc: "Carbon and ecosystem value, driver analysis across regions, and data downloads.", color: "bg-teal-light text-teal" },
   { href: "/predict", icon: Activity, title: "Predict", desc: "Try the belt models on real pixels or your own values, with a SHAP explanation.", color: "bg-gray-100 text-foreground" },
 ];
+
+/** A one-year step between GMW maps larger than this is map instability, not a trend. */
+const UNSTABLE_STEP = 0.1;
+
+/** Largest relative change between two consecutive one-year GMW maps (years up to gmwLast). */
+function maxYearStep(area: Record<string, number>, years: number[], gmwLast: number | undefined): number {
+  let worst = 0;
+  for (let i = 1; i < years.length; i++) {
+    const [a, b] = [years[i - 1], years[i]];
+    if (b - a !== 1 || (gmwLast != null && b > gmwLast) || !area[String(a)]) continue;
+    worst = Math.max(worst, Math.abs(area[String(b)] / area[String(a)] - 1));
+  }
+  return worst;
+}
 
 export default function DashboardPage() {
   const { data: index, error } = useApi(real.index);
@@ -30,13 +44,14 @@ export default function DashboardPage() {
       <div className="rounded-2xl bg-gradient-to-br from-accent-light via-white to-teal-light border border-border p-8 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
         <div className="space-y-2">
           <div className="flex items-center gap-2 text-accent text-sm font-semibold">
-            <Leaf className="w-4 h-4" /> India&apos;s mangrove belts · Konkan pilot
+            <Leaf className="w-4 h-4" /> India&apos;s mangrove belts
           </div>
           <h1 className="text-3xl font-bold text-foreground leading-tight">Mangrove Monitor</h1>
           <p className="text-muted max-w-2xl text-sm leading-relaxed">
             Tracks mangrove extent and change from satellite data, forecasts which 30 m pixels are likely to be lost
-            next, explains why, and ranks former mangrove for restoration: from the Konkan coast to the
-            Sundarbans and the Andaman Islands. New clearing is picked up from live Sentinel passes.
+            next, explains why, and ranks former mangrove for restoration: from the Gulf of Kachchh and the Konkan
+            coast to Goa, Kerala and Tamil Nadu, the Sundarbans and the Andaman Islands. New clearing is picked up
+            from live Sentinel passes.
           </p>
           <div className="flex flex-wrap gap-2 pt-1">
             {["Global Mangrove Watch v3", "Sentinel-1/2 live", "30 m", "Held-out-year evaluation", "SHAP explanations"].map((tag) => (
@@ -76,6 +91,7 @@ export default function DashboardPage() {
               <tbody>
                 {index.belts.map((b) => {
                   const change = (b.area_ha[last] / b.area_ha[first] - 1) * 100;
+                  const unstable = maxYearStep(b.area_ha, index.years, index.gmw_last_year) > UNSTABLE_STEP;
                   return (
                     <tr key={b.key} className="border-b border-border last:border-0">
                       <td className="py-2">
@@ -89,7 +105,7 @@ export default function DashboardPage() {
                       </td>
                       <td className="py-2 text-right tabular-nums">{fmtHa(b.area_ha[last])}</td>
                       <td className={`py-2 text-right tabular-nums ${change >= 0 ? "text-accent" : "text-danger"}`}>
-                        {change >= 0 ? "+" : ""}{change.toFixed(1)}%
+                        {change >= 0 ? "+" : ""}{change.toFixed(1)}%{unstable && <span className="text-muted" title="Map unstable: see the note below">&nbsp;†</span>}
                       </td>
                       <td className="py-2 text-right tabular-nums">{b.mean_yearly_loss_ha != null ? fmtHa(b.mean_yearly_loss_ha) : "–"}</td>
                     </tr>
@@ -100,6 +116,12 @@ export default function DashboardPage() {
             <p className="text-xs text-muted mt-3 leading-relaxed">
               Net change hides turnover: every belt loses and gains mangrove each year. &ldquo;Lost / yr&rdquo; is gross loss.
             </p>
+            {index.belts.some((b) => maxYearStep(b.area_ha, index.years, index.gmw_last_year) > UNSTABLE_STEP) && (
+              <p className="text-xs text-muted mt-2 leading-relaxed">
+                † Global Mangrove Watch&apos;s map of this belt changes by more than {UNSTABLE_STEP * 100}% between single
+                years (sparse, low mangrove is hard to map from space), so read its long-term trend with caution.
+              </p>
+            )}
           </div>
         </div>
       )}
