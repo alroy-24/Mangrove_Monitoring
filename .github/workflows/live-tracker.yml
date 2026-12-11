@@ -1,0 +1,76 @@
+# Live tracking without a server (DEPLOY.md §6). Every 6 hours GitHub Actions restores the
+# tracker's encrypted state, processes the Sentinel-1/2 passes that arrived since the last run,
+# sends the watch-zone Telegram messages, runs the alert triage and saves the state again.
+#
+# Repository secrets: EE_SERVICE_ACCOUNT_JSON (the Earth Engine service-account key, the whole
+# JSON file), TELEGRAM_BOT_TOKEN, STATE_KEY (passphrase of the encrypted state; the laptop keeps
+# the same value in secrets/state-key.txt). Repository variable: EE_PROJECT.
+name: Live tracker
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"     # 00:23, 06:23, 12:23, 18:23 UTC; off the hour, when GitHub's scheduler is less busy
+  workflow_dispatch:
+    inputs:
+      allow_fresh:
+        description: "Start regions without saved state from scratch (re-sends their old confirmations)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write    # read and replace the encrypted state on the tracker-state release
+  actions: write     # re-enable this workflow each run: GitHub turns schedules off after 60 days without commits
+
+concurrency:
+  group: live-tracker
+  cancel-in-progress: false
+
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"     # the saved state is pickled: same Python and libraries as the laptop
+          cache: pip
+          cache-dependency-path: backend/requirements-server.txt
+
+      - name: Install
+        run: pip install -r backend/requirements-server.txt
+
+      - name: Restore the saved state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+        run: |
+          bash deploy/cloud-state.sh pull
+          bash deploy/cloud-state.sh pull-risk
+
+      - name: Track new satellite passes
+        working-directory: backend
+        env:
+          EE_PROJECT: ${{ vars.EE_PROJECT }}
+          LIVE_REGIONS: ${{ vars.LIVE_REGIONS }}     # empty: the default list in mangrove_loss_prediction/config.py
+          EE_SERVICE_ACCOUNT_JSON: ${{ secrets.EE_SERVICE_ACCOUNT_JSON }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          LIVE_SOURCE: earth_engine
+          ALLOW_FRESH: ${{ inputs.allow_fresh && '--allow-fresh' || '' }}
+        run: python track_once.py $ALLOW_FRESH
+
+      # Also after a failed tracking step: once the state was restored, what was processed is consistent
+      - name: Save the state
+        if: always() && hashFiles('backend/data/.restored') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+        run: bash deploy/cloud-state.sh push
+
+      - name: Keep the schedule enabled
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/live-tracker.yml/enable"

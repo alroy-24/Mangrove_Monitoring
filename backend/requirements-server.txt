@@ -1,0 +1,22 @@
+# Exact versions for the server image (backend/Dockerfile), matching the development laptop.
+# The tracker's saved state (backend/data/live_state/*.pkl) and the model pickles are loaded
+# with these libraries, and a state file that fails to load makes the backend start that region
+# from scratch, so keep these in step with the laptop when upgrading.
+# requirements.txt keeps the looser ranges for local installs.
+numpy==2.5.2
+pandas==3.0.5
+scikit-learn==1.9.0
+matplotlib==3.11.1
+seaborn==0.13.2
+pillow==12.3.0
+scipy==1.16.3
+tqdm==4.70.0
+fastapi==0.141.1
+uvicorn[standard]==0.52.4
+python-multipart==0.0.32
+shap==0.52.0
+python-dotenv==1.2.3
+earthengine-api==1.7.45
+# Same module as `xgboost`, without the ~300 MB of CUDA libraries a CPU server never uses
+xgboost-cpu==3.4.1
+anthropic==1.9.0

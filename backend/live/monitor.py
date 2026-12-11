@@ -149,6 +149,7 @@ class LiveMonitor:
         self._subscribers: set = set()
         self._ee_ready = False
         self._resume_on_start = False
+        self.stop_when_caught_up = False   # one-shot runs (live/run_once.py): stop instead of waiting for the next poll
         self.on_confirmed = None     # callback(alert) — watch-zone notifications
         self.annotate = lambda alert: alert   # adds model risk / CRZ context before an alert leaves the monitor
 
@@ -383,6 +384,9 @@ class LiveMonitor:
                     self.caught_up = True
                     await self._save_dirty()
                     self._publish("status", self.status())
+                    if self.stop_when_caught_up:
+                        self.running = False
+                        break
                     await self._idle(config.LIVE_POLL_HOURS * 3600)
                     if self.running:
                         self._blocked = set()

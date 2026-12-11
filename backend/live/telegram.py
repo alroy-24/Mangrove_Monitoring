@@ -72,15 +72,16 @@ class TelegramBot:
             "disable_web_page_preview": "true",
         })
 
-    def poll_starts(self) -> list:
+    def poll_starts(self, timeout: int = POLL_TIMEOUT_S) -> list:
         """
-        One long-poll for new messages. Returns [(token, chat_id, chat_title)]
-        for every "/start <token>" received (private chat or group).
+        One long-poll for new messages (timeout=0: return at once). Returns
+        [(token, chat_id, chat_title)] for every "/start <token>" received (private chat or group).
+        Each call also tells Telegram that the updates before `offset` were handled.
         """
         updates = self._call("getUpdates", {
-            "offset": self._offset, "timeout": POLL_TIMEOUT_S,
+            "offset": self._offset, "timeout": timeout,
             "allowed_updates": json.dumps(["message"]),
-        }, timeout=POLL_TIMEOUT_S + 10)
+        }, timeout=timeout + 10)
         starts = []
         for u in updates:
             self._offset = u["update_id"] + 1

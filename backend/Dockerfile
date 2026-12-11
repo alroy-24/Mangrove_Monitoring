@@ -1,10 +1,11 @@
-FROM python:3.11-slim
+# Same Python minor version as the laptop: the tracker's saved state is a pickle
+FROM python:3.12-slim
 
 WORKDIR /app
 
-# Install dependencies first for layer caching
-COPY backend/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# Install dependencies first for layer caching (exact versions: see the file's header)
+COPY backend/requirements-server.txt ./
+RUN pip install --no-cache-dir -r requirements-server.txt
 
 COPY backend/ ./backend/
 # What the API serves: the real-data belt outputs (outputs/real) and the original demo pipeline
@@ -16,8 +17,12 @@ COPY mangrove_loss_prediction/config.py mangrove_loss_prediction/regions.py mang
 COPY mangrove_loss_prediction/utils/      ./mangrove_loss_prediction/utils/
 COPY mangrove_loss_prediction/realtime/   ./mangrove_loss_prediction/realtime/
 COPY mangrove_loss_prediction/historical/ ./mangrove_loss_prediction/historical/
+# GMW 2020 mangrove + India-side masks per tile (~1 MB; .dockerignore lets only these through).
+# A live region that starts fresh (new region, or a reset) uses them, as on the laptop.
+COPY mangrove_loss_prediction/data/ ./mangrove_loss_prediction/data/
 
-ENV PYTHONUNBUFFERED=1 PYTHONUTF8=1
+# MALLOC_ARENA_MAX: fewer glibc malloc arenas for the tracker's threads, so less memory on a small VM
+ENV PYTHONUNBUFFERED=1 PYTHONUTF8=1 MALLOC_ARENA_MAX=2
 
 EXPOSE 8000
 

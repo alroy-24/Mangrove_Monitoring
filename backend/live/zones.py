@@ -65,8 +65,10 @@ class ZoneService:
 
     # ── Telegram linking ─────────────────────────────────────────────────────
 
-    async def poll_forever(self):
-        """Background task: bind chats that pressed Start on a zone's link."""
+    async def poll_forever(self, poll: bool = True):
+        """Background task: bind chats that pressed Start on a zone's link.
+        poll=False only connects (zone links and Send test work; linking is left to the
+        copy that tracks, e.g. the scheduled cloud run)."""
         try:
             await asyncio.to_thread(self.bot.connect)
             self.bot_error = None
@@ -76,6 +78,8 @@ class ZoneService:
             self.bot_error = str(exc)
             logger.error("Telegram bot not usable: %s", exc)
             self._changed()
+            return
+        if not poll:
             return
         while True:
             try:
@@ -90,13 +94,14 @@ class ZoneService:
             else:
                 self.bot_error = None
 
-    def _link(self, token: str, chat_id: int, title: str):
+    def _link(self, token: str, chat_id: int, title: str) -> bool:
         zone = self.store.zone_by_token(token)
         if zone is None:
-            return
+            return False
         self.store.update_zone(zone["id"], telegram_chat_id=chat_id, telegram_chat_title=title, last_error=None)
         self._send(zone["id"], chat_id, messages.linked_message(zone))
         self._changed()
+        return True
 
     # ── Notifications ────────────────────────────────────────────────────────
 

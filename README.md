@@ -185,7 +185,8 @@ docs/SEM8_PLAN.md       Phase II (Semester 8) plan in plain language: what we bu
 docs/live_alert_desk_check_2026-11-18.csv   desk check of the 176 confirmed alerts
 tests/                  pytest checks
 start.bat, run.bat      Windows launchers (production / hot reload)
-DEPLOY.md               Docker Compose + Caddy deployment, service account, access control
+DEPLOY.md               GitHub Actions tracker (current), Docker Compose + Caddy deployment, service account
+.github/workflows/      live-tracker.yml: scheduled tracking runs (backend/track_once.py)
 ```
 
 ## API (selected)
@@ -232,8 +233,11 @@ app so alerts get checked on the ground. The plan, in plain language: [`docs/SEM
 
 ## Deployment
 
-See [DEPLOY.md](DEPLOY.md): an Earth Engine service account, Docker Compose on a small VM,
-optional HTTPS and password protection with Caddy.
+The live tracker runs on **GitHub Actions** every 6 hours and sends the watch-zone Telegram alerts
+without any server; the laptop's copy of the site is view-only and syncs with it
+([DEPLOY.md §6](DEPLOY.md#6-without-a-server-scheduled-runs-on-github-actions-current-setup)).
+Hosting the whole app is also prepared ([DEPLOY.md](DEPLOY.md)): an Earth Engine service account,
+Docker Compose on a small VM, HTTPS and a site password with Caddy.
 
 ## Team
 

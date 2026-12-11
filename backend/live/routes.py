@@ -38,6 +38,13 @@ TRIAGE_PATH  = BACKEND_DIR / "data" / "triage.json"       # automatic alert tria
 STREAM_LIFETIME_S = 300
 PING_INTERVAL_S   = 10
 
+# LIVE_VIEW_ONLY=1: another copy tracks real data (the scheduled GitHub Actions run, DEPLOY.md §6),
+# so this one shows its alerts and zones without tracking, linking Telegram chats or running the
+# triage. Two copies tracking with the same bot would send every alert twice.
+VIEW_ONLY = os.getenv("LIVE_VIEW_ONLY", "").strip().lower() in ("1", "true", "yes", "on")
+VIEW_ONLY_DETAIL = ("Real-data tracking runs in the cloud (GitHub Actions); this copy is view-only "
+                    "(LIVE_VIEW_ONLY=1 in backend/.env).")
+
 router = APIRouter(prefix="/api/live", tags=["live"])
 
 _monitor: Optional[LiveMonitor] = None
@@ -110,10 +117,12 @@ async def on_startup():
     """Restore saved real-data tracking (resuming it if it was running), start Telegram linking
     and the automatic triage of confirmed alerts (needs Earth Engine)."""
     global _telegram_task, _triage_task
-    get_monitor().resume_saved()
+    mon = get_monitor()
+    if not VIEW_ONLY:
+        mon.resume_saved()
     if _zones.bot.configured:
-        _telegram_task = asyncio.create_task(_zones.poll_forever())
-    if _triage.available:
+        _telegram_task = asyncio.create_task(_zones.poll_forever(poll=not VIEW_ONLY))
+    if _triage.available and not VIEW_ONLY:
         _triage_task = asyncio.create_task(_triage.run_forever())
 
 
@@ -196,12 +205,14 @@ async def test_zone(zone_id: int):  # async: sending needs the running loop
 
 @router.get("/status")
 def live_status():
-    return get_monitor().status()
+    return {**get_monitor().status(), "view_only": VIEW_ONLY}
 
 
 @router.post("/start")
 async def live_start(req: StartRequest):  # async: start() schedules a task on the running loop
     mon = get_monitor()
+    if VIEW_ONLY and mon.mode == EARTH_ENGINE:
+        raise HTTPException(status_code=409, detail=VIEW_ONLY_DETAIL)
     if mon.finished:
         raise HTTPException(status_code=409, detail="Simulation finished — reset to run again.")
     mon.start(req.seconds_per_pass)
@@ -218,6 +229,8 @@ async def live_pause():
 @router.post("/reset")
 async def live_reset(req: Optional[ResetRequest] = None):
     mon = get_monitor()
+    if VIEW_ONLY and mon.mode == EARTH_ENGINE and (req is None or req.mode in (None, EARTH_ENGINE)):
+        raise HTTPException(status_code=409, detail=VIEW_ONLY_DETAIL)   # would wipe the real alerts
     try:
         await mon.reset(req.mode if req else None)
     except ValueError as exc:

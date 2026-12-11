@@ -17,5 +17,8 @@ backend/data
 backend/.env
 secrets
 
-# Earth Engine download caches: only needed to re-run the pipeline, not to serve it
+# Earth Engine download caches: only needed to re-run the pipeline, not to serve it,
+# except each tile's mangrove mask, which live tracking uses when a region starts fresh
 mangrove_loss_prediction/data
+!mangrove_loss_prediction/data/gmw_real/*/gmw_2020.npz
+!mangrove_loss_prediction/data/gmw_real/*/india.npz
