@@ -12,6 +12,9 @@ COPY . .
 ARG NEXT_PUBLIC_API_URL=http://localhost:8002
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 
+# On a 1 GB VM Node's default heap limit is too small for `next build`; let it use swap instead
+ENV NODE_OPTIONS=--max-old-space-size=1536
+
 RUN mkdir -p public && npm run build
 
 # ── Production image ──────────────────────────────────────────────────────────

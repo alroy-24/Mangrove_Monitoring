@@ -7,6 +7,13 @@
 #
 # backend/.env holds EE_PROJECT, LIVE_SOURCE, TELEGRAM_BOT_TOKEN and, on a server,
 # EE_SERVICE_ACCOUNT_KEY=/secrets/ee-key.json (put the key in ./secrets/).
+# Container logs rotate, so a small VM's disk doesn't fill up over months of tracking
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   backend:
     build:
@@ -17,30 +24,34 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     ports:
-      - "8002:8000"
+      # On a server set PUBLISH_HOST=127.0.0.1, so the API is reachable only through Caddy (and its password)
+      - "${PUBLISH_HOST:-0.0.0.0}:8002:8000"
     volumes:
       - backend-data:/app/backend/data        # alerts DB, watch zones, tracker state, evidence
       - ./secrets:/secrets:ro                 # Earth Engine service-account key
     restart: unless-stopped
+    logging: *logging
 
   frontend:
     build:
       context: ./frontend
       args:
-        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8002}
+        # Set PUBLIC_API_URL= (empty) behind Caddy: the site then calls /api on its own origin
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL-http://localhost:8002}
     ports:
-      - "3000:3000"
+      - "${PUBLISH_HOST:-0.0.0.0}:3000:3000"
     depends_on:
       backend:
         condition: service_healthy
     restart: unless-stopped
+    logging: *logging
 
   caddy:
     image: caddy:2-alpine
     profiles: ["https"]
     environment:
       DOMAIN: ${DOMAIN:-localhost}
-      ADMIN_USER: ${ADMIN_USER:-}                     # used by the optional basic_auth block
+      ADMIN_USER: ${ADMIN_USER:-}                     # site password (deploy/Caddyfile)
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
     ports:
       - "80:80"
@@ -52,6 +63,7 @@ services:
       - backend
       - frontend
     restart: unless-stopped
+    logging: *logging
 
 volumes:
   backend-data:

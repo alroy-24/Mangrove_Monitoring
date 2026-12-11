@@ -1,18 +1,19 @@
 # HTTPS for Mangrove Monitor: site and API on one origin, certificates from Let's Encrypt.
 # Set DOMAIN (a DNS name pointing at this machine) when starting docker compose --profile https.
+#
+# The whole site needs a password (ADMIN_USER + ADMIN_PASSWORD_HASH, the hash from:
+#   docker run --rm caddy:2-alpine caddy hash-password --plaintext '<password>'
+# ). The app has no login of its own, and even its read endpoints are not safe to publish:
+# /api/live/zones returns each watch zone's Telegram link token (anyone holding it can bind the
+# zone to their own chat) and the linked chats' names, and alert evidence spends Earth Engine quota.
+# Only /api/health stays open, for uptime checks.
 {$DOMAIN} {
 	encode gzip
 
-	# The app has no login. On a public URL, protect the write actions of live tracking
-	# (start/pause/reset, field reviews, watch zones) with a password: uncomment, then set
-	# ADMIN_USER and ADMIN_PASSWORD_HASH (from: docker compose run --rm caddy caddy hash-password).
-	# @writes {
-	# 	method POST DELETE
-	# 	path /api/live/*
-	# }
-	# basic_auth @writes {
-	# 	{$ADMIN_USER} {$ADMIN_PASSWORD_HASH}
-	# }
+	@private not path /api/health
+	basic_auth @private {
+		{$ADMIN_USER} {$ADMIN_PASSWORD_HASH}
+	}
 
 	handle /api/* {
 		reverse_proxy backend:8000 {
