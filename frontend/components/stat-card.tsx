@@ -5,30 +5,65 @@ interface StatCardProps {
   value: string | number;
   sub?: string;
   icon?: ReactNode;
-  trend?: "up" | "down" | "neutral";
-  color?: "green" | "yellow" | "red" | "blue" | "default";
+  color?: "green" | "teal" | "yellow" | "red" | "blue" | "default";
+  highlight?: boolean;
 }
 
-const colorMap = {
-  green:   "bg-accent-light text-accent",
+const iconStyles = {
+  green:   "bg-canopy/10 text-canopy",
+  teal:    "bg-teal-light text-teal-dark",
   yellow:  "bg-warning-light text-warning",
   red:     "bg-danger-light text-danger",
   blue:    "bg-blue-50 text-blue-600",
-  default: "bg-gray-100 text-muted",
+  default: "bg-slate-100 text-muted",
 };
 
-export default function StatCard({ label, value, sub, icon, color = "default" }: StatCardProps) {
+const borderStyles = {
+  green:   "border-t-canopy",
+  teal:    "border-t-teal",
+  yellow:  "border-t-warning",
+  red:     "border-t-danger",
+  blue:    "border-t-blue-600",
+  default: "border-t-slate-300",
+};
+
+export default function StatCard({
+  label,
+  value,
+  sub,
+  icon,
+  color = "default",
+  highlight = false,
+}: StatCardProps) {
   return (
-    <div className="card flex flex-col gap-3 hover:shadow-card-hover transition-shadow duration-200">
-      <div className="flex items-start justify-between">
+    <div
+      className={`rounded-xl border border-t-4 shadow-card p-5 flex flex-col justify-between gap-3 ${
+        borderStyles[color]
+      } ${
+        highlight
+          ? "bg-mint border-mint-border"
+          : "bg-white border-border"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
         <span className="label">{label}</span>
         {icon && (
-          <span className={`p-2 rounded-lg ${colorMap[color]}`}>{icon}</span>
+          <span className={`p-1.5 rounded-lg flex-shrink-0 ${iconStyles[color]}`}>
+            {icon}
+          </span>
         )}
       </div>
       <div>
-        <p className="text-3xl font-bold text-foreground tracking-tight">{value}</p>
-        {sub && <p className="text-sm text-muted mt-0.5">{sub}</p>}
+        <p
+          className={`font-display text-2xl sm:text-3xl font-bold tracking-tight tabular-nums ${
+            highlight ? "text-canopy" : "text-foreground"
+          }`}
+        >
+          {value}
+        </p>
+        {sub && (
+          <p className="text-xs text-muted mt-1 leading-snug">{sub}</p>
+        )}
       </div>
     </div>
   );

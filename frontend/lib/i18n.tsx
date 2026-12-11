@@ -56,7 +56,7 @@ const EN: Dict = {
 
   "live.kicker": "Near-Real-Time Tracking",
   "live.title": "Live Mangrove Loss Alerts",
-  "live.desc": "Each Sentinel-2 (optical) and Sentinel-1 (radar) pass is compared with a rolling baseline. A drop becomes a pending alert, and is confirmed when a later pass sees it again.",
+  "live.desc": "Watches new satellite passes for sudden mangrove clearing and confirms repeated drops.",
   "live.badge_real": "Earth Engine · real Sentinel-1/2 data",
   "live.badge_sim": "Simulation mode · synthetic satellite passes",
   "live.connected": "Live", "live.connecting": "Connecting…", "live.reconnecting": "Reconnecting…",

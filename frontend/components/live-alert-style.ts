@@ -3,7 +3,7 @@ import type { AlertStatus } from "@/lib/api";
 export const STATUS_META: Record<AlertStatus, { label: string; color: string; badge: string }> = {
   pending:     { label: "Pending",     color: "#D97706", badge: "bg-warning-light text-warning" },
   confirmed:   { label: "Confirmed",   color: "#DC2626", badge: "bg-danger-light text-danger" },
-  verified:    { label: "Verified",    color: "#7F1D1D", badge: "bg-red-900 text-white" },
+  verified:    { label: "Verified",    color: "#16A34A", badge: "bg-mint text-canopy border border-mint-border" },
   false_alarm: { label: "False alarm", color: "#64748B", badge: "bg-gray-100 text-muted" },
   expired:     { label: "Expired",     color: "#CBD5E1", badge: "bg-gray-50 text-muted" },
 };

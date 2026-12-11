@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Radar, Play, Pause, RotateCcw, Satellite, CloudRain, CircleCheck, Bell, ListChecks, ArrowRight } from "lucide-react";
+import { Radar, Play, Pause, RotateCcw, Satellite, CloudRain, CircleCheck, Bell, ListChecks, ArrowRight, ChevronDown, Check, Clock, AlertTriangle, ShieldCheck, XCircle, Trash2, Info, MapPin } from "lucide-react";
 import LiveMap from "@/components/live-map";
 import AlertDetail from "@/components/alert-detail";
 import RiskCheckCard from "@/components/risk-check-card";
+import ConfirmModal from "@/components/confirm-modal";
+import type { ModalConfig } from "@/components/confirm-modal";
 import { TRIAGE_KEYS, TRIAGE_STYLE, TriageBadge, byReviewOrder, triageKey } from "@/components/triage";
 import type { TriageKey } from "@/components/triage";
 import { live } from "@/lib/api";
@@ -29,6 +31,7 @@ const SPEEDS = [
 
 type Connection = "connecting" | "live" | "reconnecting";
 type FeedView = "newest" | "queue";
+type StatusFilter = "all" | "pending" | "confirmed" | "verified" | "false_alarm";
 
 /** Real alerts the automatic triage looks at (it skips pending and expired ones). */
 const hasTriage = (a: LiveAlert) =>
@@ -48,6 +51,15 @@ export default function LivePage() {
   const [conn, setConn]             = useState<Connection>("connecting");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [speed, setSpeed]           = useState(3);
+  const [speedOpen, setSpeedOpen]   = useState(false);
+  const speedRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const close = (e: MouseEvent) => {
+      if (speedRef.current && !speedRef.current.contains(e.target as Node)) setSpeedOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, []);
   const [error, setError]           = useState<string | null>(null);
   const [zones, setZones]           = useState<WatchZone[]>([]);
   const [telegram, setTelegram]     = useState<TelegramStatus | null>(null);
@@ -55,18 +67,25 @@ export default function LivePage() {
   const [region, setRegion]         = useState<string | null>(null);   // null = all tracked regions
   const [loaded, setLoaded]         = useState(false);                 // first full alert list received
   const [feedView, setFeedView]     = useState<FeedView>("newest");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [queueFilter, setQueueFilter] = useState<TriageKey | null>(null);  // null = every category
   const [triage, setTriage]         = useState<TriageStatus | null>(null);
+  const [drawerId, setDrawerId]     = useState<number | null>(null);
+  const [modal, setModal]           = useState<ModalConfig | null>(null);
   const regionRef = useRef<string | null>(null);
   regionRef.current = region;
-  const detailRef = useRef<HTMLDivElement>(null);
-  const scrollToDetail = useRef(false);
   const deepLinkDone = useRef(false);
+  const feedItemRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
-  /** Select an alert and bring its review panel (evidence, desk check, note) into view. */
+  useEffect(() => {
+    if (selectedId == null) return;
+    feedItemRefs.current[selectedId]?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [selectedId]);
+
+  /** Select an alert on the map and open the floating corner review/detail panel. */
   const openReview = useCallback((id: number) => {
-    scrollToDetail.current = true;
     setSelectedId(id);
+    setDrawerId(id);
   }, []);
 
   // Full state reload — runs on mount and every time the stream (re)connects,
@@ -112,6 +131,7 @@ export default function LivePage() {
       setAlerts({});
       setScenes([]);
       setSelectedId(null);
+      setDrawerId(null);
     });
     return () => es.close();
   }, [resync]);
@@ -136,7 +156,23 @@ export default function LivePage() {
       .sort((a, b) => b.last_seen.localeCompare(a.last_seen) || b.id - a.id),
     [alerts, region],
   );
-  const feed = alertList.filter(a => a.status !== "expired").slice(0, 40);
+  const statusCounts = useMemo(() => {
+    const c = { all: 0, pending: 0, confirmed: 0, verified: 0, false_alarm: 0 };
+    for (const a of alertList) {
+      if (a.status === "expired") continue;
+      c.all += 1;
+      if (a.status in c) c[a.status as keyof typeof c] += 1;
+    }
+    return c;
+  }, [alertList]);
+  const mapAlerts = useMemo(
+    () => statusFilter === "all" ? alertList : alertList.filter(a => a.status === statusFilter),
+    [alertList, statusFilter],
+  );
+  const feed = useMemo(
+    () => mapAlerts.filter(a => a.status !== "expired").slice(0, 40),
+    [mapAlerts],
+  );
 
   // Review queue: confirmed real alerts, most likely real loss first (automatic triage)
   const queueAll = useMemo(
@@ -162,50 +198,72 @@ export default function LivePage() {
     openReview(id);
   }, [alerts, loaded, openReview]);
 
-  useEffect(() => {
-    if (selectedId != null && scrollToDetail.current) {
-      scrollToDetail.current = false;
-      detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  }, [selectedId]);
-
   async function control(action: "start" | "pause" | "reset", mode?: LiveMode) {
     try {
       const st = action === "start" ? await live.start(speed)
                : action === "pause" ? await live.pause()
                : await live.reset(mode);
       setStatus(st);
-      if (action === "reset") { setAlerts({}); setScenes([]); setSelectedId(null); }
+      if (action === "reset") { setAlerts({}); setScenes([]); setSelectedId(null); setDrawerId(null); }
     } catch {
       setError(`Could not ${action} the monitor.`);
     }
   }
 
-  async function zoneDrawn(b: ZoneBounds) {
+  function zoneDrawn(b: ZoneBounds) {
     setDrawMode(false);
-    const name = window.prompt(t("live.zone_name"), `Zone ${zones.length + 1}`)?.trim();
-    if (!name) return;
-    try {
-      await live.createZone(name, b, lang);    // the list updates via the "zones" stream event
-    } catch {
-      setError("Could not create the watch zone.");
-    }
+    setModal({
+      title: "Create watch zone",
+      message: t("live.zone_name"),
+      inputDefault: `Zone ${zones.length + 1}`,
+      inputPlaceholder: "e.g. Thane Creek North",
+      confirmLabel: "Save zone",
+      onConfirm: async (name) => {
+        if (!name) return;
+        try {
+          await live.createZone(name, b, lang);
+        } catch {
+          setError("Could not create the watch zone.");
+        }
+      },
+    });
   }
 
   async function zoneAction(action: "test" | "delete", z: WatchZone) {
-    if (action === "delete" && !window.confirm(`Delete watch zone "${z.name}"?`)) return;
+    if (action === "delete") {
+      setModal({
+        title: "Delete watch zone",
+        message: `Are you sure you want to delete "${z.name}"?`,
+        confirmLabel: "Delete",
+        tone: "danger",
+        onConfirm: async () => {
+          try {
+            await live.deleteZone(z.id);
+          } catch {
+            setError("Could not delete the zone.");
+          }
+        },
+      });
+      return;
+    }
     try {
-      if (action === "test") await live.testZone(z.id);
-      else await live.deleteZone(z.id);
+      await live.testZone(z.id);
     } catch {
-      setError(action === "test" ? "Test message failed — is the zone linked?" : "Could not delete the zone.");
+      setError("Test message failed — is the zone linked?");
     }
   }
 
   function switchMode(mode: LiveMode) {
     if (mode === status?.mode) return;
-    if (status?.mode === "simulation" && alertList.length &&
-        !window.confirm("Switching the data source clears the simulated alerts. Continue?")) return;
+    if (status?.mode === "simulation" && alertList.length) {
+      setModal({
+        title: "Switch data source",
+        message: "Switching the data source clears the simulated alerts. Continue?",
+        confirmLabel: "Switch mode",
+        onConfirm: () => control("reset", mode),
+      });
+      return;
+    }
     control("reset", mode);   // real-data alerts are kept and resume when you switch back
   }
 
@@ -222,7 +280,7 @@ export default function LivePage() {
   const view = current ?? status;
   const counts = current?.counts ?? status?.counts;
   const progress = view ? (view.passes_processed / Math.max(1, view.passes_total)) * 100 : 0;
-  const selected = selectedId != null ? alerts[selectedId] ?? null : null;
+  const drawerAlert = drawerId != null ? alerts[drawerId] ?? null : null;
   const reviewKey = status ? status.counts.confirmed + status.counts.verified + status.counts.false_alarm : 0;
   const ev = status?.evaluation;
   const info = current ?? status?.region;
@@ -250,98 +308,181 @@ export default function LivePage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="rounded-2xl bg-canopy text-white p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4 border border-canopy-light">
         <div>
-          <div className="flex items-center gap-2 text-accent text-sm font-medium mb-1">
-            <Radar className="w-4 h-4" /> {t("live.kicker")}
+          <div className="flex items-center gap-2 text-emerald-200 text-xs font-semibold uppercase tracking-wider mb-1">
+            <Radar className="w-3.5 h-3.5" /> {t("live.kicker")}
           </div>
-          <h1 className="text-2xl font-bold text-foreground">{t("live.title")}</h1>
-          <p className="text-muted text-sm mt-1 max-w-2xl">{t("live.desc")}</p>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">{t("live.title")}</h1>
+          <p className="text-emerald-100/90 text-sm mt-1 max-w-xl">{t("live.desc")}</p>
         </div>
-        <div className="flex items-center gap-2">
-          {isReal ? (
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-accent-light text-accent">
-              {t("live.badge_real")}
-            </span>
-          ) : (
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-warning-light text-warning">
-              {t("live.badge_sim")}
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-center">
+          {conn !== "live" && (
+            <span className="bg-white/10 border border-white/15 rounded-lg px-3 py-1.5">
+              <ConnectionBadge conn={conn} onDark />
             </span>
           )}
-          <ConnectionBadge conn={conn} />
+          <div
+            className="inline-flex items-center p-1 rounded-lg bg-black/25 border border-white/15"
+            role="group"
+            aria-label="Data source"
+          >
+            <button
+              type="button"
+              disabled={status?.running || !isReal}
+              onClick={() => switchMode("simulation")}
+              title={status?.running ? "Pause monitor to switch mode" : "Switch to simulated satellite passes"}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                !isReal
+                  ? "bg-amber-400/20 text-amber-100 border border-amber-300/40"
+                  : "text-emerald-100/75 hover:text-white disabled:opacity-60"
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full bg-amber-300 inline-block" aria-hidden="true" />
+              Simulated
+            </button>
+            <button
+              type="button"
+              disabled={status?.running || isReal || !status?.available_modes.includes("earth_engine")}
+              onClick={() => switchMode("earth_engine")}
+              title={
+                !status?.available_modes.includes("earth_engine")
+                  ? "Set EE_PROJECT in backend/.env to enable Earth Engine"
+                  : status?.running
+                  ? "Pause monitor to switch mode"
+                  : "Switch to live Sentinel-1/2 Earth Engine data"
+              }
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                isReal
+                  ? "bg-white text-canopy shadow-sm"
+                  : "text-emerald-100/80 hover:text-white disabled:opacity-45 disabled:cursor-not-allowed"
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full bg-red-500 inline-block" aria-hidden="true" />
+              Live · Earth Engine
+            </button>
+          </div>
         </div>
       </div>
 
       {shownError && <div className="card border-danger/30 bg-red-50 text-danger text-sm py-3">{shownError}</div>}
 
       {/* Controls + clock */}
-      <div className="card flex flex-wrap items-center gap-6">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="bg-white rounded-xl border border-border shadow-card p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center gap-5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {status?.running ? (
-            <button className="btn-outline flex items-center gap-1.5" onClick={() => control("pause")}>
+            <button
+              className="bg-mint hover:bg-mint-border/40 border border-mint-border text-canopy px-4 py-2 rounded-lg font-semibold text-sm flex items-center gap-1.5 transition-colors"
+              onClick={() => control("pause")}
+            >
               <Pause className="w-4 h-4" /> {t("live.pause")}
             </button>
           ) : (
-            <button className="btn-primary flex items-center gap-1.5 disabled:opacity-50"
-                    disabled={!status || status.finished || status.preparing} onClick={() => control("start")}>
+            <button
+              className="bg-teal-dark hover:bg-teal text-white px-4 py-2 rounded-lg font-medium text-sm flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              disabled={!status || status.finished || status.preparing}
+              onClick={() => control("start")}
+            >
               <Play className="w-4 h-4" /> {status?.passes_processed ? t("live.resume") : t("live.start")}
             </button>
           )}
           <button
-            className="btn-outline flex items-center gap-1.5"
+            className="bg-mint/60 hover:bg-mint border border-mint-border text-canopy px-3.5 py-2 rounded-lg font-medium text-sm flex items-center gap-1.5 transition-colors"
             onClick={() => {
-              if (isReal && !window.confirm(
-                "Reset deletes all real-data alerts in every region (including field reviews) and re-downloads 120 days of passes for each region. Continue?")) return;
+              if (isReal) {
+                setModal({
+                  title: "Reset live tracker",
+                  message: "Reset deletes all real-data alerts in every region (including field reviews) and re-downloads 120 days of passes for each region. Continue?",
+                  confirmLabel: "Reset all",
+                  tone: "danger",
+                  onConfirm: () => control("reset"),
+                });
+                return;
+              }
               control("reset");
             }}
           >
-            <RotateCcw className="w-4 h-4" /> {t("live.reset")}
+            <RotateCcw className="w-3.5 h-3.5" /> {t("live.reset")}
           </button>
-          <select
-            className="btn-outline py-2" value={status?.mode ?? "simulation"} disabled={status?.running}
-            onChange={e => switchMode(e.target.value as LiveMode)} aria-label="Data source"
-          >
-            <option value="simulation">{t("live.source_sim")}</option>
-            <option value="earth_engine" disabled={!status?.available_modes.includes("earth_engine")}>
-              {t("live.source_real")}{status?.available_modes.includes("earth_engine") ? "" : " — set EE_PROJECT"}
-            </option>
-          </select>
+
           {!isReal && (
-            <select
-              className="btn-outline py-2" value={speed} disabled={status?.running}
-              onChange={e => setSpeed(Number(e.target.value))} aria-label="Seconds per satellite pass"
-            >
-              {SPEEDS.map(s => <option key={s.seconds} value={s.seconds}>{s.label} ({s.seconds}s / pass)</option>)}
-            </select>
+            <div className="relative" ref={speedRef}>
+              <button
+                type="button"
+                disabled={status?.running}
+                onClick={() => setSpeedOpen(o => !o)}
+                aria-haspopup="listbox"
+                aria-expanded={speedOpen}
+                aria-label="Seconds per satellite pass"
+                className="flex items-center gap-2 bg-mint/60 hover:bg-mint border border-mint-border text-canopy text-sm font-medium rounded-lg px-3.5 py-2 transition-colors disabled:opacity-50"
+              >
+                <span>{SPEEDS.find(s => s.seconds === speed)?.label} ({speed}s / pass)</span>
+                <ChevronDown className={`w-4 h-4 text-canopy/70 transition-transform ${speedOpen ? "rotate-180" : ""}`} />
+              </button>
+              {speedOpen && (
+                <ul
+                  role="listbox"
+                  className="absolute left-0 mt-1.5 w-48 bg-white border border-border rounded-xl shadow-card-hover py-1 z-30"
+                >
+                  {SPEEDS.map(s => {
+                    const active = s.seconds === speed;
+                    return (
+                      <li key={s.seconds}>
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onClick={() => { setSpeed(s.seconds); setSpeedOpen(false); }}
+                          className={`w-full flex items-center justify-between px-3 py-2 text-sm text-left transition-colors ${
+                            active
+                              ? "bg-mint text-canopy font-semibold"
+                              : "text-foreground hover:bg-slate-50"
+                          }`}
+                        >
+                          <span>{s.label} ({s.seconds}s / pass)</span>
+                          {active && <Check className="w-3.5 h-3.5 text-accent-hover" />}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
           )}
         </div>
 
         <div className="flex-1 min-w-[220px]">
-          <div className="flex justify-between text-xs text-muted mb-1">
-            <span>
+          <div className="flex items-center justify-between text-xs mb-1.5">
+            <span className="text-muted">
               {isReal ? t("live.latest_pass") : t("live.sim_date")}:{" "}
-              <b className="text-foreground">{fmtDate(view?.data_date ?? null)}</b>
+              <b className="text-canopy font-semibold">{fmtDate(view?.data_date ?? null)}</b>
             </span>
-            <span>{view?.passes_processed ?? 0} / {view?.passes_total ?? 0} {t("live.passes")}</span>
+            <span className="font-medium text-foreground tabular-nums bg-slate-100 px-2 py-0.5 rounded">
+              {view?.passes_processed ?? 0} / {view?.passes_total ?? 0} {t("live.passes")}
+            </span>
           </div>
-          <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-            <div className="h-full bg-accent transition-all duration-500" style={{ width: `${progress}%` }} />
+          <div className="h-2.5 bg-mint rounded-full overflow-hidden border border-mint-border/60">
+            <div className="h-full bg-accent transition-all duration-300" style={{ width: `${progress}%` }} />
           </div>
-          <p className="text-xs text-muted mt-1">
-            {status?.preparing_region ? `Connecting to Earth Engine and setting up ${status.preparing_region}…`
-              : status?.caught_up ? `Up to date · checked ${fmtTime(status.last_checked)} · next check in ${status.poll_hours} h`
-              : isReal && status?.running ? "Downloading and processing past passes to build the baseline…"
-              : ""}
-            {isReal && status?.saved_at && ` · state saved ${fmtTime(status.saved_at)}`}
-          </p>
+          {(status?.preparing_region || status?.caught_up || (isReal && status?.running) || (isReal && status?.saved_at)) && (
+            <p className="text-xs text-muted mt-1.5">
+              {status?.preparing_region ? `Connecting to Earth Engine and setting up ${status.preparing_region}…`
+                : status?.caught_up ? `Up to date · checked ${fmtTime(status.last_checked)} · next check in ${status.poll_hours} h`
+                : isReal && status?.running ? "Downloading and processing past passes to build the baseline…"
+                : ""}
+              {isReal && status?.saved_at && ` · state saved ${fmtTime(status.saved_at)}`}
+            </p>
+          )}
         </div>
 
-        <div className="flex gap-5 text-xs">
+        <div className="grid grid-cols-2 gap-2.5 flex-shrink-0">
           {(["Sentinel-2", "Sentinel-1"] as const).map(s => (
-            <div key={s}>
-              <p className="label">{s === "Sentinel-2" ? t("live.next_optical") : t("live.next_radar")}</p>
-              <p className="font-semibold text-foreground mt-0.5">{fmtDate(view?.next_pass[s] ?? null)}</p>
-              <p className="text-muted">{view?.baseline_ready[s] ? t("live.baseline_ready") : t("live.baseline_building")}</p>
+            <div key={s} className="bg-mint/60 border border-mint-border rounded-lg px-3 py-2 text-xs min-w-[130px]">
+              <p className="label text-[10px] text-canopy/70">{s === "Sentinel-2" ? t("live.next_optical") : t("live.next_radar")}</p>
+              <p className="font-semibold text-canopy mt-0.5 tabular-nums">{fmtDate(view?.next_pass[s] ?? null)}</p>
+              <p className="text-[11px] text-muted mt-0.5">
+                {view?.baseline_ready[s] ? t("live.baseline_ready") : t("live.baseline_building")}
+              </p>
             </div>
           ))}
         </div>
@@ -362,229 +503,407 @@ export default function LivePage() {
       )}
 
       {/* Status counts */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        {(["pending", "confirmed", "verified", "false_alarm"] as const).map(s => (
-          <div key={s} className="card py-4">
-            <p className="label">{t(`status.${s}`)}</p>
-            <p className="text-3xl font-bold mt-1" style={{ color: STATUS_META[s].color }}>
-              {counts?.[s] ?? 0}
-            </p>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {([
+          {
+            key: "pending",
+            sub: "Seen once — awaiting next pass",
+            border: "border-t-warning",
+            iconBg: "bg-warning-light text-warning",
+            Icon: Clock,
+          },
+          {
+            key: "confirmed",
+            sub: "Repeated drop — needs review",
+            border: "border-t-danger",
+            iconBg: "bg-danger-light text-danger",
+            Icon: AlertTriangle,
+          },
+          {
+            key: "verified",
+            sub: "Verified clearing on ground",
+            border: "border-t-accent",
+            iconBg: "bg-mint text-canopy",
+            Icon: ShieldCheck,
+          },
+          {
+            key: "false_alarm",
+            sub: "Dismissed after review",
+            border: "border-t-slate-400",
+            iconBg: "bg-slate-100 text-muted",
+            Icon: XCircle,
+          },
+        ] as const).map(({ key: s, sub, border, iconBg, Icon }) => (
+          <div
+            key={s}
+            className={`bg-white rounded-xl border border-border border-t-4 ${border} shadow-card p-5 flex flex-col justify-between gap-3`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="label">{t(`status.${s}`)}</span>
+              <span className={`p-1.5 rounded-lg flex-shrink-0 ${iconBg}`}>
+                <Icon className="w-4 h-4" />
+              </span>
+            </div>
+            <div>
+              <p
+                className="font-display text-2xl sm:text-3xl font-bold tracking-tight tabular-nums"
+                style={{ color: STATUS_META[s].color }}
+              >
+                {counts?.[s] ?? 0}
+              </p>
+              <p className="text-xs text-muted mt-1 leading-snug">{sub}</p>
+            </div>
           </div>
         ))}
       </div>
 
-      {/* Review queue (real data): automatic triage of confirmed alerts */}
-      {isReal && (
-        <div className="card">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="font-semibold text-foreground flex items-center gap-2">
-                <ListChecks className="w-4 h-4 text-accent" /> {t("live.queue")}
-              </h2>
-              <p className="text-xs text-muted mt-0.5">
-                {!loaded ? "…" : queueAll.length ? t("live.queue_sub", { n: queueAll.length }) : t("live.queue_done")}
-              </p>
+      {/* Map + feed */}
+      <div className="grid lg:grid-cols-3 gap-6 items-stretch">
+        <div className="bg-white rounded-xl border border-border shadow-card overflow-hidden lg:col-span-2 flex flex-col">
+          <div className="px-4 py-3 bg-mint/40 border-b border-border flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h2 className="font-display font-semibold text-sm text-canopy">Live Satellite Map</h2>
+              {drawMode && (
+                <span className="text-xs font-medium bg-amber-100 text-warning px-2 py-0.5 rounded">
+                  {t("live.zone_hint")}
+                </span>
+              )}
             </div>
-            <button className="btn-primary flex items-center gap-1.5 disabled:opacity-50"
-                    disabled={!queue.length} onClick={openNext}>
-              {t("live.queue_next")} <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
-          {queueAll.length > 0 && (
-            <div className="flex flex-wrap gap-2 mt-3" role="radiogroup" aria-label={t("triage.title")}>
-              <button role="radio" aria-checked={queueFilter === null} onClick={() => chooseFilter(null)}
-                      className={`text-xs font-medium px-2.5 py-1 rounded-full border ${queueFilter === null
-                        ? "bg-accent text-white border-accent" : "bg-white text-foreground border-border hover:bg-gray-50"}`}>
-                {t("live.queue_all")} <b className="tabular-nums">{queueAll.length}</b>
-              </button>
-              {TRIAGE_KEYS.filter(k => queueCounts[k] > 0).map(k => (
-                <button key={k} role="radio" aria-checked={queueFilter === k} onClick={() => chooseFilter(k)}
-                        title={t(`triage.desc.${k}`)}
-                        className={`text-xs font-medium px-2.5 py-1 rounded-full ${TRIAGE_STYLE[k]} ${queueFilter === k
-                          ? "ring-2 ring-accent ring-offset-1" : "hover:opacity-80"}`}>
-                  {t(`triage.cat.${k}`)} <b className="tabular-nums">{queueCounts[k]}</b>
-                </button>
+            <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
+              {(["pending", "confirmed", "verified", "false_alarm"] as const).map(s => (
+                <span key={s} className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: STATUS_META[s].color }} />
+                  {t(`status.${s}`)}
+                </span>
               ))}
             </div>
-          )}
-          {triage?.running ? (
-            <p className="text-xs text-muted mt-3 flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-accent animate-pulse" />
-              {t("live.triage_progress", { done: triage.done, todo: triage.todo })}
-            </p>
-          ) : triage && !triage.available ? (
-            <p className="text-xs text-warning mt-3">{t("live.triage_off")}</p>
-          ) : null}
-          <p className="text-[11px] text-muted mt-2">{t("triage.note")}</p>
-        </div>
-      )}
-
-      {/* Map + feed */}
-      <div className="grid lg:grid-cols-3 gap-6">
-        <div className="card p-3 lg:col-span-2">
-          {drawMode && (
-            <p className="text-xs text-accent font-medium px-2 pb-2">
-              {t("live.zone_hint")}
-            </p>
-          )}
-          <LiveMap
-            alerts={alertList}
-            bounds={current?.bounds ?? status?.bounds ?? null}
-            regionBoxes={isReal && regions.length
-              ? (current ? [current] : regions).map(r => ({ ...r.bounds, name: r.name })) : undefined}
-            zones={zones}
-            drawMode={drawMode}
-            onZoneDrawn={zoneDrawn}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-            onOpenReview={openReview}
-          />
-          <div className="flex flex-wrap gap-4 text-xs text-muted mt-3 px-2">
-            {(["pending", "confirmed", "verified", "false_alarm"] as const).map(s => (
-              <span key={s} className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full inline-block" style={{ background: STATUS_META[s].color }} />
-                {t(`status.${s}`)}
-              </span>
-            ))}
+          </div>
+          <div className="p-3 flex-1 relative isolate z-0 overflow-hidden">
+            <LiveMap
+              alerts={feedMode === "queue" ? queue : mapAlerts}
+              bounds={current?.bounds ?? status?.bounds ?? null}
+              regionBoxes={isReal && regions.length
+                ? (current ? [current] : regions).map(r => ({ ...r.bounds, name: r.name })) : undefined}
+              zones={zones}
+              drawMode={drawMode}
+              onZoneDrawn={zoneDrawn}
+              selectedId={selectedId}
+              onSelect={(id) => {
+                setSelectedId(id);
+                const a = alerts[id];
+                const isRev = a && (a.status === "verified" || a.status === "false_alarm");
+                if (isRev || drawerId != null) setDrawerId(id);
+              }}
+              onOpenReview={openReview}
+            />
           </div>
         </div>
 
-        <div className="card p-0 flex flex-col max-h-[600px]">
-          <div className="px-5 pt-5 pb-3 border-b border-border">
+        <div className="bg-white rounded-xl border border-border shadow-card overflow-hidden flex flex-col lg:h-[600px]">
+          <div className="px-5 py-3.5 bg-mint/40 border-b border-border">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="font-semibold text-foreground">{t("live.feed")}</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="font-display font-semibold text-sm text-canopy">{t("live.feed")}</h2>
+                <span className="text-[11px] font-semibold bg-white border border-mint-border text-canopy px-2 py-0.5 rounded-md tabular-nums">
+                  {shownList.length}
+                </span>
+              </div>
               {isReal && (
-                <div className="flex rounded-lg border border-border overflow-hidden text-xs" role="tablist">
+                <div className="flex rounded-lg border border-mint-border bg-white overflow-hidden text-xs p-0.5" role="tablist">
                   {(["newest", "queue"] as const).map(v => (
                     <button key={v} role="tab" aria-selected={feedMode === v} onClick={() => setFeedView(v)}
-                            className={`px-2.5 py-1 font-medium ${feedMode === v ? "bg-accent text-white" : "text-foreground hover:bg-gray-50"}`}>
+                            className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                              feedMode === v ? "bg-teal-dark text-white" : "text-muted hover:text-canopy"
+                            }`}>
                       {t(v === "newest" ? "live.view_newest" : "live.view_queue")}
                     </button>
                   ))}
                 </div>
               )}
             </div>
-            <p className="text-xs text-muted">
+            <p className="text-xs text-muted mt-0.5">
               {feedMode === "queue"
                 ? queueFilter ? `${t(`triage.cat.${queueFilter}`)} · ${queue.length}` : t("live.queue_sub", { n: queueAll.length })
                 : t("live.feed_sub", { n: counts?.expired ?? 0 })}
             </p>
           </div>
-          <div className="overflow-y-auto divide-y divide-border">
+          {feedMode === "newest" ? (
+            <div className="px-4 py-2 bg-slate-50/70 border-b border-border flex flex-wrap gap-1.5" role="group" aria-label="Filter alerts by status">
+              {([
+                { key: "all", label: "All" },
+                { key: "pending", label: t("status.pending") },
+                { key: "confirmed", label: t("status.confirmed") },
+                { key: "verified", label: t("status.verified") },
+                { key: "false_alarm", label: t("status.false_alarm") },
+              ] as const).map(({ key, label }) => {
+                const active = statusFilter === key;
+                const count = statusCounts[key];
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setStatusFilter(active && key !== "all" ? "all" : key)}
+                    className={`px-2 py-1 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors ${
+                      active
+                        ? "bg-teal-dark text-white"
+                        : "bg-white border border-border text-muted hover:text-canopy hover:border-mint-border"
+                    }`}
+                  >
+                    <span>{label}</span>
+                    <span className={`tabular-nums ${active ? "text-white/85" : "text-slate-400"}`}>{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="px-4 py-2 bg-slate-50/70 border-b border-border flex flex-wrap items-center justify-between gap-1.5" role="radiogroup" aria-label={t("triage.title")}>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  role="radio"
+                  aria-checked={queueFilter === null}
+                  onClick={() => chooseFilter(null)}
+                  className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                    queueFilter === null
+                      ? "bg-teal-dark text-white"
+                      : "bg-white border border-border text-muted hover:text-canopy"
+                  }`}
+                >
+                  {t("live.queue_all")} <span className="tabular-nums">{queueAll.length}</span>
+                </button>
+                {TRIAGE_KEYS.filter(k => queueCounts[k] > 0).map(k => (
+                  <button
+                    key={k}
+                    role="radio"
+                    aria-checked={queueFilter === k}
+                    onClick={() => chooseFilter(k)}
+                    title={t(`triage.desc.${k}`)}
+                    className={`px-2 py-1 rounded-md text-[11px] font-medium ${TRIAGE_STYLE[k]} ${
+                      queueFilter === k ? "ring-2 ring-teal-dark" : "hover:opacity-80"
+                    }`}
+                  >
+                    {t(`triage.cat.${k}`)} <span className="tabular-nums">{queueCounts[k]}</span>
+                  </button>
+                ))}
+              </div>
+              {queue.length > 0 && (
+                <button
+                  type="button"
+                  onClick={openNext}
+                  className="px-2 py-1 rounded-md text-[11px] font-semibold bg-mint text-canopy border border-mint-border hover:bg-mint-border/40 flex items-center gap-1"
+                >
+                  {t("live.queue_next")} <ArrowRight className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          )}
+          <div className="overflow-y-auto flex-1">
             {shownList.length === 0 && (
-              <p className="text-sm text-muted p-5">
-                {feedMode === "queue" ? (!loaded ? "…" : queueAll.length ? t("live.queue_empty") : t("live.queue_done"))
-                  : t("live.no_alerts")}
-              </p>
-            )}
-            {shownList.map(a => (
-              <div
-                key={a.id}
-                onClick={() => setSelectedId(a.id)}
-                className={`px-5 py-3 cursor-pointer hover:bg-gray-50 ${a.id === selectedId ? "bg-gray-50" : ""}`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-medium text-foreground">{t("alert.alert")} #{a.id}</span>
-                  <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${STATUS_META[a.status].badge}`}>
-                    {t(`status.${a.status}`)}
-                  </span>
-                </div>
-                {multi && !region && a.region && (
-                  <p className="text-xs text-foreground/80 mt-0.5">{regionName[a.region] ?? a.region}</p>
-                )}
-                <p className="text-xs text-muted mt-1">
-                  {fmtDate(a.first_detected)} · {a.detected_by}
-                  {a.confirmed_by && a.confirmed_by !== a.detected_by ? ` → ${a.confirmed_by}` : ""}
-                  {" "}· ~{fmtArea(a.area_ha)} ha · {Math.round(a.confidence * 100)}%
+              <div className="text-sm text-muted p-6 text-center space-y-2">
+                <p>
+                  {feedMode === "queue"
+                    ? (!loaded ? "…" : queueAll.length ? t("live.queue_empty") : t("live.queue_done"))
+                    : statusFilter !== "all"
+                    ? `No ${t(`status.${statusFilter}`).toLowerCase()} alerts.`
+                    : t("live.no_alerts")}
                 </p>
-                {(hasTriage(a) || a.status === "pending" || a.status === "confirmed") && (
-                  <div className="flex flex-wrap items-center gap-3 mt-2">
-                    {hasTriage(a) && <TriageBadge alert={a} />}
-                    {(a.status === "pending" || a.status === "confirmed") && (
-                      <button className="text-xs font-medium text-accent flex items-center gap-1 hover:underline"
-                              onClick={e => { e.stopPropagation(); openReview(a.id); }}>
-                        <CircleCheck className="w-3.5 h-3.5" /> {t("live.review")}
-                      </button>
-                    )}
-                  </div>
+                {feedMode === "newest" && statusFilter !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter("all")}
+                    className="text-xs font-medium text-teal-dark hover:underline"
+                  >
+                    Show all alerts
+                  </button>
                 )}
               </div>
-            ))}
+            )}
+            {shownList.map(a => {
+              const isSelected = a.id === selectedId;
+              const isReviewed = a.status === "verified" || a.status === "false_alarm";
+              return (
+                <div
+                  key={a.id}
+                  ref={(el) => { feedItemRefs.current[a.id] = el; }}
+                  onClick={() => {
+                    setSelectedId(a.id);
+                    if (isReviewed || drawerId != null) setDrawerId(a.id);
+                  }}
+                  className={`relative px-4 py-3 border-b border-border last:border-b-0 cursor-pointer transition-colors ${
+                    isSelected
+                      ? "bg-mint/60"
+                      : "hover:bg-slate-50"
+                  }`}
+                >
+                  {isSelected && (
+                    <span className="absolute left-0 top-0 bottom-0 w-1 bg-teal-dark" aria-hidden="true" />
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-canopy">{t("alert.alert")} #{a.id}</span>
+                    <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${STATUS_META[a.status].badge}`}>
+                      {t(`status.${a.status}`)}
+                    </span>
+                  </div>
+                  {multi && !region && a.region && (
+                    <p className="text-xs font-medium text-foreground/80 mt-0.5">{regionName[a.region] ?? a.region}</p>
+                  )}
+                  <p className="text-xs text-muted mt-1 tabular-nums">
+                    {fmtDate(a.first_detected)} · {a.detected_by}
+                    {a.confirmed_by && a.confirmed_by !== a.detected_by ? ` → ${a.confirmed_by}` : ""}
+                    {" "}· ~{fmtArea(a.area_ha)} ha · {Math.round(a.confidence * 100)}%
+                  </p>
+                  {(hasTriage(a) || a.status === "pending" || a.status === "confirmed") && (
+                    <div className="flex flex-wrap items-center gap-2 mt-2">
+                      {hasTriage(a) && <TriageBadge alert={a} />}
+                      {(a.status === "pending" || a.status === "confirmed") && (
+                        <button
+                          className="text-xs font-medium bg-mint/70 hover:bg-mint text-canopy border border-mint-border px-2.5 py-1 rounded-md flex items-center gap-1 transition-colors"
+                          onClick={e => { e.stopPropagation(); openReview(a.id); }}
+                        >
+                          <CircleCheck className="w-3.5 h-3.5 text-teal-dark" /> {t("live.review")}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>
 
-      {selected && (
-        <div ref={detailRef} className="scroll-mt-4">
-          <AlertDetail key={selected.id} alert={selected} onReview={review} onClose={() => setSelectedId(null)}
-                       onNext={hasNext ? openNext : undefined} />
-        </div>
+      {drawerAlert && (
+        <AlertDetail
+          key={drawerAlert.id}
+          alert={drawerAlert}
+          onReview={review}
+          onClose={() => setDrawerId(null)}
+          onNext={hasNext ? openNext : undefined}
+        />
       )}
 
       {/* Watch zones */}
-      <div className="card">
-        <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+      <div className="bg-white rounded-xl border border-border shadow-card overflow-hidden">
+        <div className="px-5 py-4 bg-mint/40 border-b border-border flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-semibold text-foreground flex items-center gap-2">
-              <Bell className="w-4 h-4 text-accent" /> {t("live.zones")}
-            </h2>
-            <p className="text-xs text-muted mt-0.5">
-              {t("live.zones_desc")}{" "}
-              {telegram?.configured
-                ? telegram.bot_username ? <>Bot: <b>@{telegram.bot_username}</b></> : telegram.error
-                  ? <span className="text-danger">Telegram error: {telegram.error}</span> : "Connecting to Telegram…"
-                : <span className="text-warning">Telegram not set up: add TELEGRAM_BOT_TOKEN to backend/.env.</span>}
-            </p>
+            <div className="flex items-center gap-2">
+              <Bell className="w-4 h-4 text-teal-dark" />
+              <h2 className="font-display font-semibold text-base text-canopy">{t("live.zones")}</h2>
+              {telegram?.configured && telegram.bot_username && (
+                <span className="text-xs font-medium bg-mint border border-mint-border text-canopy px-2 py-0.5 rounded-md">
+                  @{telegram.bot_username}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-muted mt-0.5">{t("live.zones_desc")}</p>
           </div>
-          <button className={drawMode ? "btn-outline" : "btn-primary"} onClick={() => setDrawMode(d => !d)}>
+          <button
+            type="button"
+            onClick={() => setDrawMode(d => !d)}
+            className={`px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-1.5 transition-colors ${
+              drawMode
+                ? "bg-amber-50 border border-amber-300 text-warning hover:bg-amber-100"
+                : "bg-teal-dark hover:bg-teal text-white"
+            }`}
+          >
+            <MapPin className="w-4 h-4" />
             {drawMode ? t("live.zone_cancel") : t("live.zone_draw")}
           </button>
         </div>
 
-        {zones.length === 0 ? (
-          <p className="text-sm text-muted">{t("live.zone_none")}</p>
-        ) : (
-          <div className="divide-y divide-border">
-            {zones.map(z => (
-              <div key={z.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-medium text-foreground">{z.name}</p>
-                  <p className="text-xs text-muted">
-                    {z.lat_min.toFixed(3)}–{z.lat_max.toFixed(3)}°N, {z.lng_min.toFixed(3)}–{z.lng_max.toFixed(3)}°E
-                    {" · "}{z.notified_count} message{z.notified_count === 1 ? "" : "s"} sent
-                  </p>
-                  {z.linked
-                    ? <p className="text-xs text-accent">{t("live.zone_linked")}: {z.telegram_chat_title}</p>
-                    : <p className="text-xs text-warning">{t("live.zone_unlinked")}</p>}
-                  {z.last_error && <p className="text-xs text-danger">Last send failed: {z.last_error}</p>}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {z.links.personal && (
-                    <a className="btn-outline py-1.5 text-xs" href={z.links.personal} target="_blank" rel="noreferrer">
-                      {z.linked ? t("live.zone_relink") : t("live.zone_link_me")}
-                    </a>
-                  )}
-                  {z.links.group && (
-                    <a className="btn-outline py-1.5 text-xs" href={z.links.group} target="_blank" rel="noreferrer">
-                      {t("live.zone_link_group")}
-                    </a>
-                  )}
-                  {z.linked && (
-                    <button className="btn-outline py-1.5 text-xs" onClick={() => zoneAction("test", z)}>{t("live.zone_test")}</button>
-                  )}
-                  <select className="btn-outline py-1.5 text-xs" value={z.language ?? "en"}
-                          aria-label={t("live.zone_messages")} title={t("live.zone_messages")}
-                          onChange={e => live.zoneLanguage(z.id, e.target.value as Lang).catch(() => setError("Could not change the language."))}>
-                    {LANGS.map(l => <option key={l.key} value={l.key}>{t("live.zone_messages")}: {l.label}</option>)}
-                  </select>
-                  <button className="btn-outline py-1.5 text-xs text-danger" onClick={() => zoneAction("delete", z)}>
-                    {t("live.zone_delete")}
-                  </button>
-                </div>
+        <div className="p-5 space-y-4">
+          {!telegram?.configured && (
+            <div className="flex items-start gap-3 bg-amber-50/70 border border-amber-200 rounded-lg px-4 py-3 text-xs text-slate-700">
+              <Info className="w-4 h-4 text-warning flex-shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-semibold text-foreground">Telegram alerts are not connected yet</p>
+                <p className="text-muted leading-relaxed">
+                  You can still draw and save watch zones on the map. To send notifications to Telegram, create a bot via{" "}
+                  <span className="font-medium text-foreground">@BotFather</span> and add{" "}
+                  <code className="bg-white px-1.5 py-0.5 rounded border border-amber-200 text-foreground">TELEGRAM_BOT_TOKEN</code>{" "}
+                  to <code className="bg-white px-1.5 py-0.5 rounded border border-amber-200 text-foreground">backend/.env</code>, then restart the backend.
+                </p>
               </div>
-            ))}
-          </div>
-        )}
+            </div>
+          )}
+
+          {telegram?.configured && telegram.error && (
+            <div className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-lg px-4 py-2.5 text-xs text-danger">
+              <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+              <span>Telegram connection error: {telegram.error}</span>
+            </div>
+          )}
+
+          {zones.length === 0 ? (
+            <p className="text-sm text-muted py-2">{t("live.zone_none")}</p>
+          ) : (
+            <div className="divide-y divide-border border border-border rounded-xl overflow-hidden">
+              {zones.map(z => (
+                <div key={z.id} className="px-4 py-3.5 bg-white hover:bg-slate-50/70 flex flex-wrap items-center justify-between gap-4 transition-colors">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-canopy">{z.name}</p>
+                      {z.linked ? (
+                        <span className="text-[11px] font-semibold bg-mint border border-mint-border text-canopy px-2 py-0.5 rounded-full">
+                          {t("live.zone_linked")}: {z.telegram_chat_title}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-medium bg-amber-50 border border-amber-200 text-warning px-2 py-0.5 rounded-full">
+                          {t("live.zone_unlinked")}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted tabular-nums">
+                      {z.lat_min.toFixed(3)}–{z.lat_max.toFixed(3)}°N, {z.lng_min.toFixed(3)}–{z.lng_max.toFixed(3)}°E
+                      {" · "}{z.notified_count} message{z.notified_count === 1 ? "" : "s"} sent
+                    </p>
+                    {z.last_error && <p className="text-xs text-danger">Last send failed: {z.last_error}</p>}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {z.links.personal && (
+                      <a
+                        className="px-3 py-1.5 rounded-lg border border-border bg-white hover:bg-slate-50 text-xs font-medium text-foreground transition-colors"
+                        href={z.links.personal}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {z.linked ? t("live.zone_relink") : t("live.zone_link_me")}
+                      </a>
+                    )}
+                    {z.links.group && (
+                      <a
+                        className="px-3 py-1.5 rounded-lg border border-border bg-white hover:bg-slate-50 text-xs font-medium text-foreground transition-colors"
+                        href={z.links.group}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {t("live.zone_link_group")}
+                      </a>
+                    )}
+                    {z.linked && (
+                      <button
+                        type="button"
+                        className="px-3 py-1.5 rounded-lg border border-border bg-white hover:bg-slate-50 text-xs font-medium text-foreground transition-colors"
+                        onClick={() => zoneAction("test", z)}
+                      >
+                        {t("live.zone_test")}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => zoneAction("delete", z)}
+                      className="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 text-xs font-medium text-danger flex items-center gap-1.5 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      {t("live.zone_delete")}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Pass log + evaluation */}
@@ -709,6 +1028,8 @@ export default function LivePage() {
       </div>
 
       {isReal && <RiskCheckCard refreshKey={reviewKey} region={region} />}
+
+      <ConfirmModal modal={modal} onClose={() => setModal(null)} />
     </div>
   );
 }
@@ -741,11 +1062,11 @@ function Stat({ label, value }: { label: string; value: string | number }) {
   );
 }
 
-function ConnectionBadge({ conn }: { conn: Connection }) {
+function ConnectionBadge({ conn, onDark = false }: { conn: Connection; onDark?: boolean }) {
   const t = useT();
   const style = conn === "live"
-    ? { dot: "bg-accent animate-pulse", text: "text-accent", label: t("live.connected") }
-    : { dot: "bg-warning", text: "text-warning", label: conn === "connecting" ? t("live.connecting") : t("live.reconnecting") };
+    ? { dot: "bg-emerald-400", text: onDark ? "text-emerald-100" : "text-accent", label: t("live.connected") }
+    : { dot: "bg-warning", text: onDark ? "text-amber-200" : "text-warning", label: conn === "connecting" ? t("live.connecting") : t("live.reconnecting") };
   return (
     <span className={`flex items-center gap-1.5 text-xs font-semibold ${style.text}`}>
       <span className={`w-2 h-2 rounded-full inline-block ${style.dot}`} /> {style.label}

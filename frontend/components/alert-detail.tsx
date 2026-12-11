@@ -1,8 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
-import { ArrowRight, CircleCheck, CircleX, ExternalLink, FileText, Scale, X } from "lucide-react";
+import {
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  CircleCheck,
+  CircleX,
+  ExternalLink,
+  FileText,
+  Scale,
+  X,
+} from "lucide-react";
 import AlertEvidence from "@/components/alert-evidence";
 import { TriageNote } from "@/components/triage";
 import type { LiveAlert } from "@/lib/api";
@@ -83,72 +94,202 @@ export function DeskCheck({ alert }: { alert: LiveAlert }) {
   );
 }
 
-export default function AlertDetail({ alert, onReview, onClose, onNext }: {
+export default function AlertDetail({
+  alert,
+  onReview,
+  onClose,
+  onNext,
+}: {
   alert: LiveAlert;
-  onReview: (id: number, verdict: "verified" | "false_alarm", note?: string) => void;
+  onReview: (id: number, verdict: "verified" | "false_alarm", note?: string) => Promise<void> | void;
   onClose: () => void;
-  onNext?: () => void;      // open the next alert in the review queue
+  onNext?: () => void;
 }) {
   const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [minimized, setMinimized] = useState(false);
+  const [showEvidence, setShowEvidence] = useState(false);
   const t = useT();
   const meta = STATUS_META[alert.status];
   const open = alert.status === "pending" || alert.status === "confirmed";
 
-  return (
-    <div className="card space-y-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2 className="font-semibold text-foreground flex items-center gap-2">
+  useEffect(() => {
+    setNote("");
+    setBusy(false);
+    setMinimized(false);
+    setShowEvidence(false);
+  }, [alert.id]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  async function submit(verdict: "verified" | "false_alarm") {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await onReview(alert.id, verdict, note.trim() || undefined);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return createPortal(
+    <aside
+      aria-label={`${t("alert.alert")} #${alert.id}`}
+      className="fixed bottom-4 right-4 z-40 w-[min(460px,calc(100vw-2rem))] bg-white rounded-xl border-2 border-canopy/25 shadow-2xl overflow-hidden flex flex-col"
+    >
+      {/* Header */}
+      <div className="px-4 py-3 bg-canopy text-white flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <h2 className="font-display font-semibold text-sm text-white truncate">
             {t("alert.alert")} #{alert.id}
-            <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${meta.badge}`}>{t(`status.${alert.status}`)}</span>
           </h2>
-          <p className="text-xs text-muted mt-1">
-            {t("alert.first_seen")} {fmtDate(alert.first_detected)} ({alert.detected_by})
-            {alert.confirmed_at && ` · ${t("alert.confirmed")} ${fmtDate(alert.confirmed_at)} (${alert.confirmed_by})`}
-            {" "}· ~{fmtArea(alert.area_ha)} ha · {t("alert.drop")} {alert.mean_drop.toFixed(2)} · {Math.round(alert.confidence * 100)}% {t("alert.confidence")}
-            {" "}· {alert.lat.toFixed(5)}°N, {alert.lng.toFixed(5)}°E
-          </p>
-          <ModelRisk alert={alert} />
+          <span className={`text-xs font-semibold px-2 py-0.5 rounded-full flex-shrink-0 ${meta.badge}`}>
+            {t(`status.${alert.status}`)}
+          </span>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
+
+        <div className="flex items-center gap-1 flex-shrink-0">
           {onNext && (
-            <button onClick={onNext} className="btn-outline py-1.5 text-xs flex items-center gap-1.5">
-              {t("live.next_alert")} <ArrowRight className="w-3.5 h-3.5" />
+            <button
+              type="button"
+              onClick={onNext}
+              title={t("live.next_alert")}
+              className="px-2 py-1 rounded-md text-xs font-medium bg-white/15 hover:bg-white/25 text-white flex items-center gap-1 transition-colors"
+            >
+              Next <ArrowRight className="w-3 h-3" />
             </button>
           )}
-          <Link href={`/live/alert/${alert.id}`} className="btn-outline py-1.5 text-xs flex items-center gap-1.5">
-            <FileText className="w-3.5 h-3.5" /> {t("alert.report")}
+          <Link
+            href={`/live/alert/${alert.id}`}
+            title={t("alert.report")}
+            className="p-1.5 rounded-md text-emerald-100 hover:text-white hover:bg-white/15 transition-colors"
+          >
+            <FileText className="w-4 h-4" />
           </Link>
-          <button onClick={onClose} className="text-muted hover:text-foreground" aria-label="Close alert details">
+          <button
+            type="button"
+            onClick={() => setMinimized((m) => !m)}
+            aria-label={minimized ? "Expand alert panel" : "Minimize alert panel"}
+            className="p-1.5 rounded-md text-emerald-100 hover:text-white hover:bg-white/15 transition-colors"
+          >
+            {minimized ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close alert details"
+            className="p-1.5 rounded-md text-emerald-100 hover:text-white hover:bg-white/15 transition-colors"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      <CrzNote alert={alert} />
-      <TriageNote alert={alert} />
-      <AlertEvidence alert={alert} />
-      {open && <DeskCheck alert={alert} />}
+      {/* Body */}
+      {!minimized && (
+        <>
+          <div className="p-4 space-y-3 max-h-[52vh] overflow-y-auto">
+            <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 border border-border rounded-lg p-3">
+              <div>
+                <span className="text-muted block">Detected</span>
+                <span className="font-semibold text-foreground">{fmtDate(alert.first_detected)} ({alert.detected_by})</span>
+              </div>
+              <div>
+                <span className="text-muted block">Area &amp; Confidence</span>
+                <span className="font-semibold text-foreground tabular-nums">
+                  ~{fmtArea(alert.area_ha)} ha · {Math.round(alert.confidence * 100)}%
+                </span>
+              </div>
+              <div>
+                <span className="text-muted block">Coordinates</span>
+                <span className="font-medium text-foreground tabular-nums">
+                  {alert.lat.toFixed(4)}°N, {alert.lng.toFixed(4)}°E
+                </span>
+              </div>
+              <div>
+                <span className="text-muted block">Signal drop</span>
+                <span className="font-medium text-foreground tabular-nums">{alert.mean_drop.toFixed(2)}</span>
+              </div>
+            </div>
 
-      {open ? (
-        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-border">
-          <input
-            className="flex-1 min-w-[200px] border border-border rounded-lg px-3 py-2 text-sm"
-            placeholder={t("alert.note")}
-            value={note} maxLength={500} onChange={(e) => setNote(e.target.value)}
-          />
-          <button className="btn-primary flex items-center gap-1.5" onClick={() => onReview(alert.id, "verified", note || undefined)}>
-            <CircleCheck className="w-4 h-4" /> {t("live.verify")}
-          </button>
-          <button className="btn-outline flex items-center gap-1.5" onClick={() => onReview(alert.id, "false_alarm", note || undefined)}>
-            <CircleX className="w-4 h-4" /> {t("live.false_alarm")}
-          </button>
-        </div>
-      ) : alert.reviewed_at && (
-        <p className="text-xs text-muted border-t border-border pt-3">
-          {t("alert.reviewed")} {new Date(alert.reviewed_at).toLocaleString("en-IN")}{alert.review_note ? `: “${alert.review_note}”` : ""}
-        </p>
+            <ModelRisk alert={alert} />
+            <CrzNote alert={alert} />
+            <TriageNote alert={alert} />
+
+            {alert.source === "earth_engine" && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowEvidence((s) => !s)}
+                  className="text-xs font-medium text-teal-dark hover:underline flex items-center gap-1"
+                >
+                  {showEvidence ? "Hide satellite evidence" : "Show satellite evidence"}
+                  {showEvidence ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+                {showEvidence && (
+                  <div className="mt-2">
+                    <AlertEvidence alert={alert} />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {open && <DeskCheck alert={alert} />}
+          </div>
+
+          {/* Footer */}
+          {open ? (
+            <div className="p-3.5 bg-slate-50 border-t border-border space-y-2.5">
+              <input
+                type="text"
+                disabled={busy}
+                className="w-full border border-border bg-white rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-teal-dark/30 focus:border-teal-dark disabled:opacity-50"
+                placeholder={t("alert.note")}
+                value={note}
+                maxLength={500}
+                onChange={(e) => setNote(e.target.value)}
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => submit("verified")}
+                  className="flex-1 bg-teal-dark hover:bg-teal text-white px-3 py-2 rounded-lg text-sm font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                >
+                  <CircleCheck className="w-4 h-4" /> {busy ? "Saving…" : t("live.verify")}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => submit("false_alarm")}
+                  className="flex-1 bg-white hover:bg-slate-100 border border-border text-foreground px-3 py-2 rounded-lg text-sm font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                >
+                  <CircleX className="w-4 h-4 text-muted" /> {t("live.false_alarm")}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="p-3.5 bg-mint/30 border-t border-border text-xs space-y-1">
+              <div className="flex items-center justify-between gap-2 text-muted">
+                <span>
+                  {t("alert.reviewed")}{" "}
+                  {alert.reviewed_at ? new Date(alert.reviewed_at).toLocaleString("en-IN") : "—"}
+                </span>
+              </div>
+              <p className="text-sm text-canopy font-medium">
+                {alert.review_note ? `“${alert.review_note}”` : "No review note added."}
+              </p>
+            </div>
+          )}
+        </>
       )}
-    </div>
+    </aside>,
+    document.body
   );
 }

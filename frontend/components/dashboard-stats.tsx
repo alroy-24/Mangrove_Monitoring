@@ -15,38 +15,48 @@ export default function DashboardStats({ index }: { index: RealIndex | null }) {
   const gmwLast = index?.gmw_last_year ?? 2020;
   const fc = index?.forecast;
   const net = t ? t.area_ha[last] - t.area_ha[first] : 0;
+
   const aucs = index ? index.belts.map((b) => b.roc_auc).filter((x): x is number => x != null) : [];
+  const aucMin = aucs.length ? Math.min(...aucs).toFixed(2) : null;
+  const aucMax = aucs.length ? Math.max(...aucs).toFixed(2) : null;
+  const aucText = aucMin && aucMax
+    ? aucMin === aucMax
+      ? `Held-out ROC-AUC ${aucMin}`
+      : `Held-out ROC-AUC ${aucMin}–${aucMax}`
+    : "";
+
+  const beltLabel = index ? `${index.belts.length} ${index.belts.length === 1 ? "belt" : "belts"}` : "";
 
   return (
-    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       <StatCard
-        label={`Mangrove mapped, ${last}`}
+        label={`Mangrove mapped (${last})`}
         value={t ? fmtHa(t.area_ha[last]) : "…"}
-        sub={index ? `${index.belts.length} belts · ${t?.n_tiles} regions · net ${net >= 0 ? "+" : "−"}${fmtHa(Math.abs(net))} since ${first}` : ""}
+        sub={index ? `${beltLabel} · ${t?.n_tiles} regions · ${net >= 0 ? "+" : "−"}${fmtHa(Math.abs(net))} vs ${first}` : ""}
         icon={<Leaf className="w-4 h-4" />}
         color="green"
+        highlight
       />
       <StatCard
-        label="Gross loss per year"
+        label="Gross loss / year"
         value={index ? fmtHa(yearlyLoss) : "…"}
-        sub={recentLoss ? `GMW one-year steps 2007–${gmwLast}; Sentinel-2 since ${gmwLast}: ${fmtHa(recentLoss)} / yr (canopy removal only)`
-                         : `mean of the one-year GMW steps, 2007–${gmwLast}`}
+        sub={recentLoss ? `GMW 2007–${gmwLast} · S2: ${fmtHa(recentLoss)}/yr` : `GMW 2007–${gmwLast} mean`}
         icon={<TrendingDown className="w-4 h-4" />}
         color="yellow"
       />
       <StatCard
-        label={`High-risk mangrove ${fc ? `${fc.from_year}→${fc.to_year}` : ""}`}
+        label={`High-risk ${fc ? `${fc.from_year}–${fc.to_year}` : ""}`}
         value={t ? fmtHa(t.high_risk_ha) : "…"}
-        sub={aucs.length ? `models score ROC-AUC ${Math.min(...aucs).toFixed(2)}–${Math.max(...aucs).toFixed(2)} on a held-out year` : ""}
+        sub={aucText}
         icon={<AlertTriangle className="w-4 h-4" />}
         color="red"
       />
       <StatCard
-        label="Restoration candidates"
+        label="Restoration sites"
         value={t ? fmtHa(t.restoration_ha) : "…"}
-        sub="former mangrove, not built over or open water"
+        sub="Former mangrove, non-built"
         icon={<Sprout className="w-4 h-4" />}
-        color="blue"
+        color="teal"
       />
     </div>
   );

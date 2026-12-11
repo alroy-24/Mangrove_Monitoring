@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap');
 @import 'leaflet/dist/leaflet.css';
 
 @tailwind base;
@@ -38,7 +38,8 @@ body {
   .badge-high   { @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-danger-light text-danger; }
 
   .section-title {
-    @apply text-xl font-semibold text-foreground;
+    @apply text-xl font-semibold text-canopy tracking-tight;
+    font-family: "Outfit", "Inter", system-ui, sans-serif;
   }
 
   .label {
@@ -46,6 +47,6 @@ body {
   }
 }
 
-/* Leaflet overrides */
-.leaflet-container { border-radius: 0.75rem; }
+/* Leaflet overrides — isolate traps internal z-index: 400+ panes below the sticky navbar */
+.leaflet-container { border-radius: 0.75rem; isolation: isolate; z-index: 0; }
 .leaflet-control-zoom a { color: #1E293B !important; }

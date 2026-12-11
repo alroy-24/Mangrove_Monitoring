@@ -1,24 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import {
-  Leaf, Map, TrendingDown, AlertTriangle, Activity, ArrowRight, FlaskConical, Radar, Sprout,
-} from "lucide-react";
+import { Leaf, ArrowRight, Layers, ShieldAlert, Sprout, Radio } from "lucide-react";
 import DashboardStats from "@/components/dashboard-stats";
 import AreaIndexChart from "@/components/area-index-chart";
 import { real } from "@/lib/api";
 import { BELT_COLOR } from "@/lib/belts";
 import { useApi, fmtHa } from "@/lib/use-api";
-
-const QUICK_LINKS = [
-  { href: "/live", icon: Radar, title: "Live alerts", desc: "Sentinel-1/2 passes over eight regions, one per belt, checked for new clearing every 6 hours.", color: "bg-red-50 text-danger" },
-  { href: "/map", icon: Map, title: "Interactive map", desc: "30 m risk, extent and change for every belt. Click a pixel to see why it is at risk.", color: "bg-blue-50 text-blue-600" },
-  { href: "/changes", icon: TrendingDown, title: "Change", desc: "Gross loss and gain between Global Mangrove Watch maps, and what replaced lost mangrove.", color: "bg-accent-light text-accent" },
-  { href: "/risk", icon: AlertTriangle, title: "Risk", desc: "Next-year loss forecast per belt and region, with the drivers behind high-risk pixels.", color: "bg-warning-light text-warning" },
-  { href: "/restore", icon: Sprout, title: "Restore", desc: "Former mangrove sites ranked for restoration: history, nearby mangrove, no built-up land.", color: "bg-purple-50 text-purple-700" },
-  { href: "/analytics", icon: FlaskConical, title: "Analytics", desc: "Carbon and ecosystem value, driver analysis across regions, and data downloads.", color: "bg-teal-light text-teal" },
-  { href: "/predict", icon: Activity, title: "Predict", desc: "Try the belt models on real pixels or your own values, with a SHAP explanation.", color: "bg-gray-100 text-foreground" },
-];
 
 /** A one-year step between GMW maps larger than this is map instability, not a trend. */
 const UNSTABLE_STEP = 0.1;
@@ -41,27 +29,42 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-8">
-      <div className="rounded-2xl bg-gradient-to-br from-accent-light via-white to-teal-light border border-border p-8 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
-        <div className="space-y-2">
-          <div className="flex items-center gap-2 text-accent text-sm font-semibold">
-            <Leaf className="w-4 h-4" /> India&apos;s mangrove belts
+      <div className="rounded-2xl bg-canopy text-white p-6 sm:p-8 flex flex-col md:flex-row md:items-center md:justify-between gap-6 border border-canopy-light">
+        <div className="space-y-3">
+          <div className="flex items-center gap-2 text-emerald-200 text-xs font-semibold uppercase tracking-wider">
+            <Leaf className="w-3.5 h-3.5" /> India&apos;s mangrove belts · 30 m
           </div>
-          <h1 className="text-3xl font-bold text-foreground leading-tight">Mangrove Monitor</h1>
-          <p className="text-muted max-w-2xl text-sm leading-relaxed">
-            Tracks mangrove extent and change from satellite data, forecasts which 30 m pixels are likely to be lost
-            next, explains why, and ranks former mangrove for restoration: from the Gulf of Kachchh and the Konkan
-            coast to Goa, Kerala and Tamil Nadu, the Sundarbans and the Andaman Islands. New clearing is picked up
-            from live Sentinel passes.
+          <h1 className="font-display text-3xl font-bold text-white leading-tight tracking-tight">
+            Mangrove Monitor
+          </h1>
+          <p className="text-emerald-100/90 max-w-xl text-sm leading-relaxed">
+            Satellite mangrove extent, next-year loss risk, restoration sites, and live clearing alerts.
           </p>
-          <div className="flex flex-wrap gap-2 pt-1">
-            {["Global Mangrove Watch v3", "Sentinel-1/2 live", "30 m", "Held-out-year evaluation", "SHAP explanations"].map((tag) => (
-              <span key={tag} className="text-xs bg-white border border-border text-muted px-2.5 py-1 rounded-full">{tag}</span>
+          <div className="flex flex-wrap gap-2 pt-0.5">
+            {["GMW v3 (1996–2026)", "Sentinel-1/2 Live", "30 m · TreeSHAP"].map((tag) => (
+              <span
+                key={tag}
+                className="text-xs bg-canopy-light/80 border border-emerald-700/60 text-emerald-100 px-2.5 py-1 rounded-md"
+              >
+                {tag}
+              </span>
             ))}
           </div>
         </div>
-        <Link href="/map" className="btn-primary flex items-center gap-2 self-start md:self-center whitespace-nowrap">
-          Open the map <ArrowRight className="w-4 h-4" />
-        </Link>
+        <div className="flex flex-wrap items-center gap-3 self-start md:self-center flex-shrink-0">
+          <Link
+            href="/map"
+            className="bg-accent hover:bg-accent-hover text-white px-4 py-2.5 rounded-lg font-medium text-sm flex items-center gap-2 transition-colors duration-150"
+          >
+            Open Map <ArrowRight className="w-4 h-4" />
+          </Link>
+          <Link
+            href="/live"
+            className="bg-white/10 hover:bg-white/15 border border-white/20 text-white px-4 py-2.5 rounded-lg font-medium text-sm transition-colors duration-150"
+          >
+            Live Alerts
+          </Link>
+        </div>
       </div>
 
       {error && <div className="card text-sm text-muted">Real-data outputs not available ({error}). Run <code>python -m historical.run</code> in mangrove_loss_prediction.</div>}
@@ -70,93 +73,151 @@ export default function DashboardPage() {
 
       {index && (
         <div className="grid lg:grid-cols-5 gap-6">
-          <div className="card lg:col-span-3">
-            <h2 className="section-title mb-1">Mangrove area by belt, {first}–{last}</h2>
-            <p className="text-xs text-muted mb-4">
-              Indexed to {first} = 100 so small and large belts share one scale (hover for hectares).
-            </p>
+          <div className="card border-t-4 border-t-canopy lg:col-span-3 flex flex-col">
+            <div className="flex items-start justify-between gap-3 mb-4">
+              <div>
+                <h2 className="section-title">Mangrove area by belt, {first}–{last}</h2>
+                <p className="text-xs text-muted mt-0.5">
+                  Indexed to {first} = 100 (hover points for hectares).
+                </p>
+              </div>
+              <span className="text-xs font-medium bg-mint text-canopy border border-mint-border px-2.5 py-1 rounded-md flex-shrink-0">
+                {first} = 100
+              </span>
+            </div>
             <AreaIndexChart belts={index.belts} years={index.years} gmwLast={index.gmw_last_year} />
           </div>
-          <div className="card lg:col-span-2 overflow-x-auto">
-            <h2 className="section-title mb-4">Belts</h2>
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border text-muted text-left">
-                  <th className="pb-2 font-semibold">Belt</th>
-                  <th className="pb-2 font-semibold text-right">{last}</th>
-                  <th className="pb-2 font-semibold text-right">vs {first}</th>
-                  <th className="pb-2 font-semibold text-right">Lost / yr</th>
-                </tr>
-              </thead>
-              <tbody>
-                {index.belts.map((b) => {
-                  const change = (b.area_ha[last] / b.area_ha[first] - 1) * 100;
-                  const unstable = maxYearStep(b.area_ha, index.years, index.gmw_last_year) > UNSTABLE_STEP;
-                  return (
-                    <tr key={b.key} className="border-b border-border last:border-0">
-                      <td className="py-2">
-                        <span className="flex items-center gap-2">
-                          <span className="w-2.5 h-2.5 rounded-full" style={{ background: BELT_COLOR[b.key] }} />
-                          <span>
-                            <span className="text-foreground font-medium">{b.name}</span>
-                            <span className="block text-xs text-muted">{b.state}</span>
-                          </span>
-                        </span>
-                      </td>
-                      <td className="py-2 text-right tabular-nums">{fmtHa(b.area_ha[last])}</td>
-                      <td className={`py-2 text-right tabular-nums ${change >= 0 ? "text-accent" : "text-danger"}`}>
-                        {change >= 0 ? "+" : ""}{change.toFixed(1)}%{unstable && <span className="text-muted" title="Map unstable: see the note below">&nbsp;†</span>}
-                      </td>
-                      <td className="py-2 text-right tabular-nums">{b.mean_yearly_loss_ha != null ? fmtHa(b.mean_yearly_loss_ha) : "–"}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            <p className="text-xs text-muted mt-3 leading-relaxed">
-              Net change hides turnover: every belt loses and gains mangrove each year. &ldquo;Lost / yr&rdquo; is gross loss.
-            </p>
-            {index.belts.some((b) => maxYearStep(b.area_ha, index.years, index.gmw_last_year) > UNSTABLE_STEP) && (
-              <p className="text-xs text-muted mt-2 leading-relaxed">
-                † Global Mangrove Watch&apos;s map of this belt changes by more than {UNSTABLE_STEP * 100}% between single
-                years (sparse, low mangrove is hard to map from space), so read its long-term trend with caution.
-              </p>
-            )}
+
+          <div className="card border-t-4 border-t-teal lg:col-span-2 flex flex-col justify-between gap-4 overflow-x-auto">
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <h2 className="section-title">Belts</h2>
+                <span className="text-xs font-medium bg-slate-100 text-muted px-2.5 py-1 rounded-md">
+                  {index.belts.length} {index.belts.length === 1 ? "belt" : "belts"}
+                </span>
+              </div>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-muted text-left text-xs uppercase tracking-wide">
+                    <th className="pb-2.5 font-semibold">Belt</th>
+                    <th className="pb-2.5 font-semibold text-right">{last}</th>
+                    <th className="pb-2.5 font-semibold text-right">vs {first}</th>
+                    <th className="pb-2.5 font-semibold text-right">Lost / yr</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(() => {
+                    const totalLast = index.belts.reduce((s, x) => s + (x.area_ha[last] ?? 0), 0) || 1;
+                    return index.belts.map((b) => {
+                      const change = (b.area_ha[last] / b.area_ha[first] - 1) * 100;
+                      const unstable = maxYearStep(b.area_ha, index.years, index.gmw_last_year) > UNSTABLE_STEP;
+                      const sharePct = Math.max(4, Math.round((b.area_ha[last] / totalLast) * 100));
+                      const dotColor = index.belts.length === 1 ? "#0F766E" : BELT_COLOR[b.key];
+                      return (
+                        <tr key={b.key} className="border-b border-border last:border-0 hover:bg-slate-50/80 transition-colors">
+                          <td className="py-3 pr-2">
+                            <Link href="/risk" className="group flex items-start gap-2.5">
+                              <span className="w-2.5 h-2.5 rounded-full mt-1.5 flex-shrink-0" style={{ background: dotColor }} />
+                              <div className="min-w-0 flex-1">
+                                <span className="text-foreground font-medium group-hover:text-canopy transition-colors">
+                                  {b.name}
+                                </span>
+                                <span className="block text-xs text-muted">{b.state}</span>
+                                <div className="mt-1.5 h-1.5 w-24 bg-slate-100 rounded-full overflow-hidden">
+                                  <div className="h-full rounded-full" style={{ width: `${sharePct}%`, background: dotColor }} />
+                                </div>
+                              </div>
+                            </Link>
+                          </td>
+                          <td className="py-3 text-right tabular-nums font-medium text-foreground whitespace-nowrap">
+                            {fmtHa(b.area_ha[last])}
+                          </td>
+                          <td className="py-3 text-right tabular-nums whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold ${
+                                change >= 0 ? "bg-mint text-canopy" : "bg-danger-light text-danger"
+                              }`}
+                            >
+                              {change >= 0 ? "+" : ""}{change.toFixed(1)}%
+                              {unstable && <span className="ml-0.5 text-muted" title="Map unstable: see note below">†</span>}
+                            </span>
+                          </td>
+                          <td className="py-3 text-right tabular-nums text-muted whitespace-nowrap">
+                            {b.mean_yearly_loss_ha != null ? fmtHa(b.mean_yearly_loss_ha) : "–"}
+                          </td>
+                        </tr>
+                      );
+                    });
+                  })()}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="bg-slate-50 border border-border rounded-lg p-3 text-xs text-muted leading-relaxed space-y-1">
+              <p>Net change hides turnover: every belt loses and gains mangrove each year. &ldquo;Lost / yr&rdquo; is gross loss.</p>
+              {index.belts.some((b) => maxYearStep(b.area_ha, index.years, index.gmw_last_year) > UNSTABLE_STEP) && (
+                <p>
+                  † Map varies &gt;{UNSTABLE_STEP * 100}% between single years; read long-term trend with caution.
+                </p>
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      <div>
-        <h2 className="section-title mb-4">Explore</h2>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {QUICK_LINKS.map(({ href, icon: Icon, title, desc, color }) => (
-            <Link key={href} href={href} className="card hover:shadow-card-hover transition-shadow duration-200 group flex flex-col gap-3">
-              <span className={`w-10 h-10 rounded-xl flex items-center justify-center ${color}`}>
-                <Icon className="w-5 h-5" />
-              </span>
-              <div>
-                <p className="font-semibold text-foreground text-sm group-hover:text-accent transition-colors">{title}</p>
-                <p className="text-xs text-muted mt-0.5 leading-relaxed">{desc}</p>
-              </div>
-              <ArrowRight className="w-4 h-4 text-muted group-hover:text-accent transition-colors mt-auto" />
-            </Link>
-          ))}
+      <div className="bg-white rounded-xl border border-border shadow-card overflow-hidden">
+        <div className="px-6 py-4 bg-mint/50 border-b border-border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+          <h2 className="section-title">How it works</h2>
+          <p className="text-xs text-muted">
+            From satellite imagery to early-warning alerts in four steps
+          </p>
         </div>
-      </div>
 
-      <div className="card">
-        <h2 className="section-title mb-4">How it works</h2>
-        <div className="grid sm:grid-cols-4 gap-4">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border">
           {[
-            { step: "01", title: "History", desc: "11 Global Mangrove Watch maps (1996–2020) per region at 30 m, updated to 2026 with the loss Sentinel-2 has seen, plus built-up land (GHSL), water history (JRC) and elevation (NASADEM)." },
-            { step: "02", title: "Risk model", desc: "One model per belt learns which mangrove pixels are lost the next year; scored on a held-out year, held-out regions and other belts." },
-            { step: "03", title: "Explain & act", desc: "TreeSHAP names the drivers behind every forecast; former mangrove is ranked for restoration." },
-            { step: "04", title: "Live watch", desc: "Each Sentinel-1/2 pass is compared with a rolling baseline; confirmed losses reach Telegram with evidence imagery." },
-          ].map(({ step, title, desc }) => (
-            <div key={step} className="flex flex-col gap-2">
-              <span className="text-2xl font-bold text-accent-light">{step}</span>
-              <p className="font-semibold text-sm text-foreground">{title}</p>
-              <p className="text-xs text-muted leading-relaxed">{desc}</p>
+            {
+              step: "01",
+              title: "Map the coast",
+              desc: "Satellites track where mangroves grow and where they have been cleared from 1996 to 2026.",
+              tag: "1996–2026 · 30 m",
+              icon: Layers,
+            },
+            {
+              step: "02",
+              title: "Spot areas at risk",
+              desc: "The model learns from past losses to flag which mangrove areas face the highest risk next year.",
+              tag: "Yearly risk forecast",
+              icon: ShieldAlert,
+            },
+            {
+              step: "03",
+              title: "Explain & restore",
+              desc: "Shows what drives each risk (like nearby building or water changes) and ranks spots for replanting.",
+              tag: "Drivers & restoration",
+              icon: Sprout,
+            },
+            {
+              step: "04",
+              title: "Watch in real time",
+              desc: "New satellite passes are checked automatically; confirmed clearing sends alerts with before-and-after photos.",
+              tag: "Sentinel-1/2 alerts",
+              icon: Radio,
+            },
+          ].map(({ step, title, desc, tag, icon: Icon }) => (
+            <div key={step} className="p-5 flex flex-col justify-between gap-4 hover:bg-slate-50/70 transition-colors">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold tracking-wider text-teal-dark bg-mint border border-mint-border px-2 py-0.5 rounded">
+                    STEP {step}
+                  </span>
+                  <Icon className="w-4 h-4 text-canopy/70" />
+                </div>
+                <h3 className="font-semibold text-sm text-canopy">{title}</h3>
+                <p className="text-xs text-muted leading-relaxed">{desc}</p>
+              </div>
+              <p className="text-[11px] font-medium text-slate-500 pt-2 border-t border-slate-100">
+                {tag}
+              </p>
             </div>
           ))}
         </div>
