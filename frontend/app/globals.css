@@ -50,3 +50,41 @@ body {
 /* Leaflet overrides — isolate traps internal z-index: 400+ panes below the sticky navbar */
 .leaflet-container { border-radius: 0.75rem; isolation: isolate; z-index: 0; }
 .leaflet-control-zoom a { color: #1E293B !important; }
+.map-overlay-boost .leaflet-image-layer {
+  filter: saturate(1.25) brightness(1.06) contrast(1.05);
+}
+
+/* Global MapPopup styling */
+.leaflet-popup-content-wrapper {
+  padding: 0 !important;
+  border-radius: 0.75rem !important;
+  overflow: hidden;
+  border: 1px solid #E2E8F0;
+  box-shadow: 0 12px 28px rgba(15, 61, 46, 0.16) !important;
+}
+.leaflet-popup-content {
+  margin: 0 !important;
+  width: auto !important;
+}
+@layer base {
+  .leaflet-popup-content p {
+    margin: 0;
+  }
+}
+.leaflet-popup-tip {
+  background: #FFFFFF !important;
+}
+.leaflet-container a.leaflet-popup-close-button {
+  color: #D1FAE5 !important;
+  top: 9px !important;
+  right: 8px !important;
+  width: 22px !important;
+  height: 22px !important;
+  line-height: 20px !important;
+  font-size: 16px !important;
+  border-radius: 6px;
+}
+.leaflet-container a.leaflet-popup-close-button:hover {
+  color: #FFFFFF !important;
+  background: rgba(255, 255, 255, 0.15);
+}

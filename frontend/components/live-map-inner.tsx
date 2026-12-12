@@ -5,6 +5,7 @@ import {
   MapContainer, TileLayer, LayersControl, CircleMarker, Rectangle, Popup, Tooltip, useMap, useMapEvents,
 } from "react-leaflet";
 import L from "leaflet";
+import MapPopup, { PopupAutoFit } from "@/components/map-popup";
 import type { LiveAlert, WatchZone, ZoneBounds } from "@/lib/api";
 import { STATUS_META, fmtArea, fmtDate } from "./live-alert-style";
 
@@ -91,6 +92,7 @@ export default function LiveMapInner({
   return (
     <MapContainer center={CENTER} zoom={8} style={{ width: "100%", height: "520px" }} scrollWheelZoom preferCanvas>
       <InvalidateSize />
+      <PopupAutoFit />
       <FitRegion bounds={bounds} />
       <FlyToSelected alert={selected} />
       {drawMode && <DrawZone onDrawn={onZoneDrawn} />}
@@ -147,24 +149,40 @@ export default function LiveMapInner({
             }}
             eventHandlers={{ click: () => onSelect(a.id) }}
           >
-            <Popup>
-              <div style={{ fontSize: 13, minWidth: 190 }}>
-                <p style={{ fontWeight: 600, marginBottom: 4 }}>Alert #{a.id} · {meta.label}</p>
-                <p style={{ color: "#64748B" }}>First detected {fmtDate(a.first_detected)} ({a.detected_by})</p>
-                {a.confirmed_at && (
-                  <p style={{ color: "#64748B" }}>Confirmed {fmtDate(a.confirmed_at)} ({a.confirmed_by})</p>
-                )}
-                <p style={{ color: "#64748B" }}>
-                  ~{fmtArea(a.area_ha)} ha · drop {a.mean_drop.toFixed(2)} · {Math.round(a.confidence * 100)}% conf.
-                </p>
-                <p style={{ color: "#94A3B8", fontSize: 11 }}>{a.lat.toFixed(4)}°N, {a.lng.toFixed(4)}°E</p>
-                {(a.status === "pending" || a.status === "confirmed") && (
-                  <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
-                    <button className="btn-primary" style={{ padding: "4px 10px", fontSize: 12 }}
-                            onClick={() => onOpenReview(a.id)}>Review</button>
+            <Popup minWidth={250} maxWidth={280} autoPanPaddingTopLeft={[16, 28]} autoPanPaddingBottomRight={[16, 16]}>
+              <MapPopup
+                title={`Alert #${a.id}`}
+                subtitle={`${a.lat.toFixed(4)}°N, ${a.lng.toFixed(4)}°E`}
+                badge={{ label: meta.label, className: meta.badge }}
+                footer={
+                  (a.status === "pending" || a.status === "confirmed") ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenReview(a.id)}
+                      className="w-full bg-teal-dark hover:bg-teal text-white px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
+                    >
+                      Review alert
+                    </button>
+                  ) : undefined
+                }
+              >
+                <div className="grid grid-cols-2 gap-2 bg-slate-50 border border-border rounded-lg p-2.5">
+                  <div>
+                    <span className="text-muted block text-[11px]">Detected</span>
+                    <span className="font-semibold text-foreground">{fmtDate(a.first_detected)}</span>
                   </div>
-                )}
-              </div>
+                  <div>
+                    <span className="text-muted block text-[11px]">Area &amp; Conf.</span>
+                    <span className="font-semibold text-foreground tabular-nums">
+                      ~{fmtArea(a.area_ha)} ha · {Math.round(a.confidence * 100)}%
+                    </span>
+                  </div>
+                </div>
+                <div className="text-muted">
+                  Sensor: <span className="font-medium text-foreground">{a.detected_by}</span>
+                  {a.confirmed_at && ` → ${a.confirmed_by} (${fmtDate(a.confirmed_at)})`}
+                </div>
+              </MapPopup>
             </Popup>
           </CircleMarker>
         );

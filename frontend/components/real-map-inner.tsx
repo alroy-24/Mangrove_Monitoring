@@ -6,13 +6,14 @@ import {
   useMap, useMapEvents,
 } from "react-leaflet";
 import L from "leaflet";
+import MapPopup, { PopupAutoFit } from "@/components/map-popup";
 import { real } from "@/lib/api";
 import type { IndexTile, OverlayFile, OverlayName, PixelInfo, RestorationSite, ZoneBounds } from "@/lib/api";
 import type { LatLngBounds } from "@/lib/belts";
 import { tileBounds } from "@/lib/belts";
 
 const INDIA: LatLngBounds = [[8, 67.5], [24.5, 93.5]];
-const DETAIL_ZOOM = 12;    // from here on show the 30 m overlays; below it the 240 m pooled ones
+const DETAIL_ZOOM = 11;    // from here on show the 30 m overlays; below it the 240 m pooled ones
 const ZONE_COLOR: Record<string, string> = { low: "#16A34A", medium: "#D97706", high: "#DC2626" };
 
 function InvalidateSize() {
@@ -61,47 +62,84 @@ function PixelPopup() {
     },
   });
   if (!pos) return null;
+  const zoneBadge =
+    info?.inside && info.zone
+      ? {
+          label: `${info.zone} risk`,
+          className:
+            info.zone === "high"
+              ? "bg-danger-light text-danger"
+              : info.zone === "medium"
+              ? "bg-warning-light text-warning"
+              : "bg-mint text-canopy",
+        }
+      : undefined;
+
   return (
-    <Popup position={pos} eventHandlers={{ remove: () => setPos(null) }} maxWidth={320}>
-      <div style={{ fontSize: 12.5, lineHeight: 1.45, minWidth: 230 }}>
-        <p style={{ color: "#64748B" }}>{pos.lat.toFixed(5)}°N, {pos.lng.toFixed(5)}°E</p>
-        {!info && <p>Loading…</p>}
-        {info && !info.inside && <p>Outside the mapped mangrove regions.</p>}
+    <Popup
+      position={pos}
+      eventHandlers={{ remove: () => setPos(null) }}
+      minWidth={250}
+      maxWidth={280}
+      autoPanPaddingTopLeft={[16, 28]}
+      autoPanPaddingBottomRight={[16, 16]}
+    >
+      <MapPopup
+        title={info?.inside ? info.tile_name ?? "30 m Pixel" : "30 m Pixel"}
+        subtitle={`${pos.lat.toFixed(5)}°N, ${pos.lng.toFixed(5)}°E`}
+        badge={zoneBadge}
+      >
+        {!info && <p className="text-muted">Loading pixel data…</p>}
+        {info && !info.inside && <p className="text-muted">Outside the mapped mangrove regions.</p>}
         {info && info.inside && (
           <>
-            <p style={{ fontWeight: 600, marginTop: 2 }}>{info.tile_name}</p>
-            <p style={{ color: "#64748B" }}>30 m pixel · {yearsText(info.mangrove_years)}</p>
+            <p className="text-muted">{yearsText(info.mangrove_years)}</p>
             {info.mangrove && info.risk != null && info.zone && (
               <>
-                <p style={{ marginTop: 6 }}>
-                  <b style={{ color: ZONE_COLOR[info.zone] }}>{(info.risk * 100).toFixed(1)}%</b> chance of loss{" "}
-                  {info.forecast} · <b style={{ color: ZONE_COLOR[info.zone] }}>{info.zone} risk</b>
-                </p>
-                <p style={{ fontWeight: 600, marginTop: 6 }}>Why (strongest effects)</p>
-                <ul style={{ margin: 0, paddingLeft: 0, listStyle: "none" }}>
-                  {info.drivers!.slice(0, 4).map((d) => (
-                    <li key={d.key} style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                      <span>{d.contrib > 0 ? "▲" : "▼"} {d.feature}</span>
-                      <span style={{ color: d.contrib > 0 ? "#DC2626" : "#16A34A", fontVariantNumeric: "tabular-nums" }}>
-                        ×{d.odds_factor.toFixed(2)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                <p style={{ color: "#94A3B8", fontSize: 11, marginTop: 4 }}>×N = how many times the odds of loss change</p>
+                <div className="bg-slate-50 border border-border rounded-lg px-2.5 py-2 flex items-center justify-between">
+                  <span className="text-muted">Loss chance ({info.forecast})</span>
+                  <span className="font-bold tabular-nums" style={{ color: ZONE_COLOR[info.zone] }}>
+                    {(info.risk * 100).toFixed(1)}% / yr
+                  </span>
+                </div>
+                <div>
+                  <p className="font-semibold text-canopy mb-1">Top drivers</p>
+                  <ul className="space-y-1">
+                    {info.drivers!.slice(0, 4).map((d) => (
+                      <li key={d.key} className="flex items-center justify-between gap-2">
+                        <span className="text-foreground truncate">
+                          <span className={d.contrib > 0 ? "text-danger" : "text-accent"}>
+                            {d.contrib > 0 ? "▲" : "▼"}
+                          </span>{" "}
+                          {d.feature}
+                        </span>
+                        <span
+                          className={`font-semibold tabular-nums flex-shrink-0 ${
+                            d.contrib > 0 ? "text-danger" : "text-accent"
+                          }`}
+                        >
+                          ×{d.odds_factor.toFixed(2)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-[11px] text-slate-400 mt-1.5">×N = change in loss odds</p>
+                </div>
               </>
             )}
             {!info.mangrove && info.mangrove_years.length > 0 && (
-              <p style={{ marginTop: 6 }}>
-                Not mangrove in {info.forecast.slice(0, 4)} (last mapped as mangrove in {Math.max(...info.mangrove_years)}).
+              <p className="text-muted">
+                Not mangrove in {info.forecast.slice(0, 4)} (last seen {Math.max(...info.mangrove_years)}).
               </p>
             )}
             {info.restoration && (
-              <p style={{ marginTop: 6, color: "#6D28D9" }}>Restoration candidate · {info.restoration} suitability</p>
+              <p className="font-medium text-purple-700 bg-purple-50 border border-purple-200 rounded-md px-2 py-1">
+                Restoration candidate · {info.restoration} suitability
+              </p>
             )}
           </>
         )}
-      </div>
+      </MapPopup>
     </Popup>
   );
 }
@@ -159,13 +197,14 @@ export default function RealMapInner({
   return (
     <MapContainer bounds={focus ?? INDIA} style={{ width: "100%", height }} scrollWheelZoom preferCanvas>
       <InvalidateSize />
+      <PopupAutoFit />
       <ZoomWatch onZoom={setZoom} />
       <FitTo bounds={focus} />
       <LayersControl position="topright">
         <LayersControl.BaseLayer checked name="Satellite">
           <TileLayer
             url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-            attribution="Tiles &copy; Esri &mdash; Esri, i-cubed, USDA, USGS, AEX, GeoEye" maxZoom={18}
+            attribution="Tiles &copy; Esri &mdash; Esri, i-cubed, USDA, USGS, AEX, GeoEye" maxZoom={18} opacity={0.82}
           />
         </LayersControl.BaseLayer>
         <LayersControl.BaseLayer name="Street">
@@ -187,7 +226,12 @@ export default function RealMapInner({
                    pathOptions={{ color: "#F8FAFC", weight: 1, opacity: 0.7, fill: false }} />
       ))}
       {file && tiles.map((t) => (
-        <ImageOverlay key={`${t.slug}-${file}`} url={real.overlayUrl(t.slug, file)} bounds={tileBounds(t)} />
+        <ImageOverlay
+          key={`${t.slug}-${file}`}
+          url={real.overlayUrl(t.slug, file)}
+          bounds={tileBounds(t)}
+          opacity={zoom >= 15 ? 0.62 : 0.9}
+        />
       ))}
       {sites.map((s) => (
         <CircleMarker

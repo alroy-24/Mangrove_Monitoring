@@ -91,14 +91,16 @@ export default function Navbar() {
                     : "text-muted hover:text-canopy hover:bg-slate-50"
                 }`}
               >
-                <Icon className={`w-4 h-4 ${active ? "text-accent-hover" : ""}`} />
+                <span className="relative inline-flex items-center justify-center">
+                  <Icon className={`w-4 h-4 ${active ? "text-accent-hover" : ""}`} />
+                  {isLive && (
+                    <span
+                      className="absolute w-1 h-1 rounded-full bg-danger"
+                      aria-hidden="true"
+                    />
+                  )}
+                </span>
                 <span>{t(key)}</span>
-                {isLive && (
-                  <span
-                    className="w-1.5 h-1.5 rounded-full bg-danger ml-0.5"
-                    aria-hidden="true"
-                  />
-                )}
               </Link>
             );
           })}
@@ -120,10 +122,10 @@ export default function Navbar() {
                     : "text-muted hover:text-canopy"
                 }`}
               >
-                <span className="relative">
+                <span className="relative inline-flex items-center justify-center">
                   <Icon className={`w-4 h-4 ${active ? "text-accent-hover" : ""}`} />
                   {isLive && (
-                    <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-danger" />
+                    <span className="absolute w-1 h-1 rounded-full bg-danger" aria-hidden="true" />
                   )}
                 </span>
                 {t(key)}
