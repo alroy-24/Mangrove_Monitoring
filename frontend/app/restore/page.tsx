@@ -1,9 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Sprout, Download } from "lucide-react";
+import { Award, Download, Info, MapPin, Maximize2, Sprout } from "lucide-react";
 import BeltSelect from "@/components/belt-select";
 import RealMap from "@/components/real-map";
+import StatCard from "@/components/stat-card";
 import { real } from "@/lib/api";
 import type { RestorationSite } from "@/lib/api";
 import { ALL, beltTiles, unionBounds, useBelt } from "@/lib/belts";
@@ -45,16 +46,15 @@ export default function RestorePage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <div className="flex items-center gap-2 text-purple-700 text-sm font-medium mb-1">
-          <Sprout className="w-4 h-4" /> Restoration
+      <div className="rounded-2xl bg-canopy text-white p-6 border border-canopy-light">
+        <div className="flex items-center gap-2 text-emerald-200 text-xs font-semibold uppercase tracking-wider mb-1">
+          <Sprout className="w-3.5 h-3.5" /> Restoration · 30 m
         </div>
-        <h1 className="text-2xl font-bold text-foreground">Where Mangrove Could Come Back</h1>
-        <p className="text-muted text-sm mt-1 max-w-3xl">
-          Candidates are 30 m pixels that held mangrove in at least one Global Mangrove Watch map since 1996 but not
-          in 2020, and are not now built-up or permanent open water. Having held mangrove before shows that tides and
-          elevation suit it. They are scored on how long they held mangrove, how close living mangrove is (a source of
-          propagules), and how built-up the surroundings are.
+        <h1 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
+          Where Mangrove Could Come Back
+        </h1>
+        <p className="text-emerald-100/90 text-sm mt-1 max-w-2xl">
+          Former mangrove areas not currently built-up or open water, scored by mangrove history and distance to living canopy.
         </p>
       </div>
 
@@ -62,74 +62,129 @@ export default function RestorePage() {
       {index && <BeltSelect belts={index.belts} value={belt} onChange={(b) => { setBelt(b); setSelected(null); }} allowAll />}
 
       {index && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <Tile label="Candidate area" value={fmtHa(total)} sub={belt === ALL ? "all mapped belts" : chosen[0]?.name} />
-          <Tile label="Ranked sites shown" value={String(sites.length)} sub="≥ 0.5 ha, best first" />
-          <Tile label="Largest site" value={sites.length ? fmtHa(Math.max(...sites.map((s) => s.area_ha))) : "–"} />
-          <Tile label="High suitability" value={fmtHa(chosen.reduce((a, b) => a + (b.restoration_high_ha ?? 0), 0))}
-                sub="score ≥ 0.65" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <StatCard
+            label="Candidate area"
+            value={fmtHa(total)}
+            sub={belt === ALL ? "All mapped belts" : chosen[0]?.name}
+            icon={<Sprout className="w-4 h-4" />}
+            color="green"
+            highlight
+          />
+          <StatCard
+            label="Ranked sites"
+            value={String(sites.length)}
+            sub="≥ 0.5 ha, highest score first"
+            icon={<MapPin className="w-4 h-4" />}
+            color="teal"
+          />
+          <StatCard
+            label="Largest site"
+            value={sites.length ? fmtHa(Math.max(...sites.map((s) => s.area_ha))) : "–"}
+            sub="Single contiguous patch"
+            icon={<Maximize2 className="w-4 h-4" />}
+            color="default"
+          />
+          <StatCard
+            label="High suitability"
+            value={fmtHa(chosen.reduce((a, b) => a + (b.restoration_high_ha ?? 0), 0))}
+            sub="Suitability score ≥ 0.65"
+            icon={<Award className="w-4 h-4" />}
+            color="teal"
+          />
         </div>
       )}
 
-      <div className="grid lg:grid-cols-5 gap-6">
-        <div className="card p-3 lg:col-span-3">
-          <RealMap tiles={tiles} overlay="restoration" focus={selected ? siteFocus(selected) : beltFocus}
-                   sites={sites} selectedSite={selected?.rank ?? null} height={560} />
-          <div className="flex flex-wrap gap-4 text-xs text-muted mt-3 px-2">
-            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm inline-block" style={{ background: "#6D28D9" }} /> High suitability (score ≥ 0.65)</span>
-            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm inline-block" style={{ background: "rgba(139,92,246,0.6)" }} /> Medium (0.45–0.65)</span>
-            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-full inline-block border-2 border-white" style={{ background: "#6D28D9" }} /> Ranked site</span>
+      <div className="grid lg:grid-cols-5 gap-6 items-stretch">
+        <div className="bg-white rounded-xl border border-border shadow-card overflow-hidden lg:col-span-3 flex flex-col">
+          <div className="px-5 py-3.5 bg-mint/40 border-b border-border flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display font-semibold text-base text-canopy">Restoration map</h2>
+            <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
+              <span className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ background: "#6D28D9" }} /> High (≥ 0.65)
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ background: "rgba(139,92,246,0.6)" }} /> Medium
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full inline-block border border-white" style={{ background: "#6D28D9" }} /> Ranked site
+              </span>
+            </div>
+          </div>
+          <div className="p-3 flex-1">
+            <div className="relative isolate z-0 rounded-lg overflow-hidden border border-border map-overlay-boost">
+              <RealMap
+                tiles={tiles}
+                overlay="restoration"
+                focus={selected ? siteFocus(selected) : beltFocus}
+                sites={sites}
+                selectedSite={selected?.rank ?? null}
+                height={540}
+              />
+            </div>
           </div>
         </div>
 
-        <div className="card p-0 lg:col-span-2 flex flex-col max-h-[640px]">
-          <div className="px-5 pt-5 pb-3 border-b border-border flex items-center justify-between gap-2">
+        <div className="bg-white rounded-xl border border-border shadow-card overflow-hidden lg:col-span-2 flex flex-col lg:h-[620px]">
+          <div className="px-5 py-3.5 bg-mint/40 border-b border-border flex items-center justify-between gap-2">
             <div>
-              <h2 className="font-semibold text-foreground">Ranked sites</h2>
-              <p className="text-xs text-muted">Area × mean score · click to zoom</p>
+              <div className="flex items-center gap-2">
+                <h2 className="font-display font-semibold text-base text-canopy">Ranked sites</h2>
+                <span className="text-[11px] font-semibold bg-white border border-mint-border text-canopy px-2 py-0.5 rounded-md tabular-nums">
+                  {sites.length}
+                </span>
+              </div>
+              <p className="text-xs text-muted mt-0.5">Click any site to zoom on the map</p>
             </div>
-            <button className="btn-outline py-1.5 text-xs flex items-center gap-1.5" onClick={download} disabled={!sites.length}>
+            <button
+              type="button"
+              onClick={download}
+              disabled={!sites.length}
+              className="bg-teal-dark hover:bg-teal text-white px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-50"
+            >
               <Download className="w-3.5 h-3.5" /> CSV
             </button>
           </div>
-          <div className="overflow-y-auto divide-y divide-border">
-            {sites.map((s, i) => (
-              <button
-                key={`${s.tile}-${s.rank}`}
-                onClick={() => setSelected(s)}
-                className={`w-full text-left px-5 py-3 hover:bg-gray-50 ${selected === s ? "bg-purple-50" : ""}`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-medium text-foreground">#{i + 1} · {s.tile_name}</span>
-                  <span className="text-xs font-semibold text-purple-700 tabular-nums">{fmtHa(s.area_ha)}</span>
-                </div>
-                <p className="text-xs text-muted mt-0.5">
-                  score {s.mean_score.toFixed(2)} · mangrove in {s.years_mangrove.toFixed(0)} of 10 earlier maps ·
-                  last {s.last_mangrove} · {Math.round(s.dist_to_mangrove_m)} m from mangrove
-                </p>
-              </button>
-            ))}
-            {!sites.length && <p className="text-sm text-muted p-5">No sites for this selection.</p>}
+
+          <div className="overflow-y-auto flex-1">
+            {sites.map((s, i) => {
+              const isSelected = selected?.tile === s.tile && selected?.rank === s.rank;
+              return (
+                <button
+                  key={`${s.tile}-${s.rank}`}
+                  type="button"
+                  onClick={() => setSelected(s)}
+                  className={`relative w-full text-left px-4 py-3 border-b border-border last:border-b-0 transition-colors ${
+                    isSelected ? "bg-mint/60" : "hover:bg-slate-50"
+                  }`}
+                >
+                  {isSelected && (
+                    <span className="absolute left-0 top-0 bottom-0 w-1 bg-teal-dark" aria-hidden="true" />
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-canopy">#{i + 1} · {s.tile_name}</span>
+                    <span className="text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200 px-2 py-0.5 rounded-md tabular-nums flex-shrink-0">
+                      {fmtHa(s.area_ha)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted mt-1 tabular-nums">
+                    Score {s.mean_score.toFixed(2)} · {s.years_mangrove.toFixed(0)}/10 maps · last {s.last_mangrove} · {Math.round(s.dist_to_mangrove_m)} m away
+                  </p>
+                </button>
+              );
+            })}
+            {!sites.length && <p className="text-sm text-muted p-6 text-center">No sites for this selection.</p>}
           </div>
         </div>
       </div>
 
-      <div className="card bg-purple-50 border-purple-100 text-sm text-purple-900 leading-relaxed">
-        <strong>Before planting:</strong> a candidate is a desk estimate. Check land ownership and current use
-        (aquaculture ponds and salt pans often sit on former mangrove), tidal flow and sediment on site. Restoring
-        hydrology usually works better than planting alone. Built-up land and pixels that are now open water most of
-        the year are already excluded.
+      <div className="bg-mint/40 border border-mint-border rounded-xl p-4 flex items-start gap-3 text-xs text-muted leading-relaxed">
+        <Info className="w-4 h-4 text-teal-dark flex-shrink-0 mt-0.5" />
+        <p>
+          <strong className="font-semibold text-canopy">Before planting:</strong> Candidates are desk estimates—verify land ownership,
+          current use (aquaculture ponds or salt pans often sit on former mangrove), and tidal flow on site. Built-up land and permanent open water are excluded.
+        </p>
       </div>
-    </div>
-  );
-}
-
-function Tile({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  return (
-    <div className="card">
-      <p className="label mb-1">{label}</p>
-      <p className="text-2xl font-bold text-foreground">{value}</p>
-      {sub && <p className="text-xs text-muted mt-1">{sub}</p>}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Download, FileJson, Map as MapIcon, Radar, FileText } from "lucide-react";
 import { BASE, live, real } from "@/lib/api";
 import type { LiveAlert } from "@/lib/api";
@@ -17,7 +18,6 @@ function save(name: string, text: string, type: string) {
 const ALERT_COLS = ["id", "status", "source", "region", "lat", "lng", "area_ha", "confidence", "detected_by", "first_detected",
                     "confirmed_by", "confirmed_at", "reviewed_at", "review_note"] as const;
 
-// Automatic triage (backend/live/triage.py): category + what it measured
 const TRIAGE_COLS = ["triage", "triage_checked", "ndvi_before", "ndvi_now", "vh_before", "vh_now"] as const;
 
 function triageProps(a: LiveAlert): Record<(typeof TRIAGE_COLS)[number], string | number | null> {
@@ -64,68 +64,112 @@ export default function DownloadTab() {
 
   return (
     <div className="space-y-6">
-      <div className="card">
-        <h3 className="section-title mb-1 flex items-center gap-2"><MapIcon className="w-5 h-5 text-accent" /> Risk forecast GeoTIFFs</h3>
-        <p className="text-xs text-muted mb-4">
-          Float32, EPSG:4326, 30 m: yearly loss probability for every 2020 mangrove pixel, −1 elsewhere. Opens in QGIS/ArcGIS.
-        </p>
-        {index?.belts.map((b) => (
-          <div key={b.key} className="mb-4 last:mb-0">
-            <p className="text-sm font-semibold text-foreground mb-2">{b.name} <span className="font-normal text-muted">· {b.state}</span></p>
-            <div className="flex flex-wrap gap-2">
-              {b.tiles.map((t) => (
-                <a key={t.slug} href={real.geotiffUrl(t.slug)} className="btn-outline py-1.5 text-xs flex items-center gap-1.5">
-                  <Download className="w-3.5 h-3.5" /> {t.name}
-                </a>
-              ))}
-              <button onClick={() => exportBelt(b.key)} className="btn-outline py-1.5 text-xs flex items-center gap-1.5">
-                <FileJson className="w-3.5 h-3.5" /> Belt summary (JSON)
-              </button>
-            </div>
+      <div className="bg-white rounded-xl border border-border shadow-card overflow-hidden">
+        <div className="px-5 py-3.5 bg-mint/40 border-b border-border flex items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display font-semibold text-base text-canopy flex items-center gap-2">
+              <MapIcon className="w-4 h-4 text-teal-dark" /> Risk forecast GeoTIFFs
+            </h3>
+            <p className="text-xs text-muted mt-0.5">
+              Float32, EPSG:4326, 30 m yearly loss probability (opens in QGIS / ArcGIS).
+            </p>
           </div>
-        ))}
-        {!index && <p className="text-sm text-muted">Real-data outputs not available.</p>}
+          {index && (
+            <span className="text-xs font-medium bg-white border border-mint-border text-canopy px-2.5 py-0.5 rounded-md tabular-nums">
+              {index.belts.length} {index.belts.length === 1 ? "belt" : "belts"}
+            </span>
+          )}
+        </div>
+        <div className="p-5 space-y-4">
+          {index?.belts.map((b) => (
+            <div key={b.key} className="pb-4 border-b border-border last:border-b-0 last:pb-0">
+              <p className="text-sm font-semibold text-canopy mb-2.5">
+                {b.name} <span className="font-normal text-muted">· {b.state}</span>
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {b.tiles.map((t) => (
+                  <a
+                    key={t.slug}
+                    href={real.geotiffUrl(t.slug)}
+                    className="px-3 py-1.5 rounded-lg bg-mint/60 hover:bg-mint border border-mint-border text-xs font-medium text-canopy flex items-center gap-1.5 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5 text-teal-dark" /> {t.name}
+                  </a>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => exportBelt(b.key)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-border text-xs font-medium text-foreground flex items-center gap-1.5 transition-colors"
+                >
+                  <FileJson className="w-3.5 h-3.5 text-muted" /> Belt summary (JSON)
+                </button>
+              </div>
+            </div>
+          ))}
+          {!index && <p className="text-sm text-muted">Real-data outputs not available.</p>}
+        </div>
       </div>
 
       <div className="grid md:grid-cols-2 gap-6">
-        <div className="card">
-          <h3 className="section-title mb-1 flex items-center gap-2"><Radar className="w-5 h-5 text-danger" /> Live alerts</h3>
-          <p className="text-xs text-muted mb-4">Current data source&apos;s alerts (expired ones left out), with field reviews.</p>
-          <div className="flex flex-wrap gap-2">
-            <button onClick={() => exportAlerts("csv")} className="btn-outline py-1.5 text-xs flex items-center gap-1.5">
-              <Download className="w-3.5 h-3.5" /> CSV
+        <div className="bg-white rounded-xl border border-border shadow-card overflow-hidden">
+          <div className="px-5 py-3.5 bg-mint/40 border-b border-border">
+            <h3 className="font-display font-semibold text-base text-canopy flex items-center gap-2">
+              <Radar className="w-4 h-4 text-danger" /> Live alerts
+            </h3>
+            <p className="text-xs text-muted mt-0.5">Active alerts and field reviews (expired excluded).</p>
+          </div>
+          <div className="p-5 flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              onClick={() => exportAlerts("csv")}
+              className="px-3.5 py-2 rounded-lg bg-teal-dark hover:bg-teal text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" /> Export CSV
             </button>
-            <button onClick={() => exportAlerts("geojson")} className="btn-outline py-1.5 text-xs flex items-center gap-1.5">
-              <Download className="w-3.5 h-3.5" /> GeoJSON (footprints)
+            <button
+              type="button"
+              onClick={() => exportAlerts("geojson")}
+              className="px-3.5 py-2 rounded-lg bg-mint/60 hover:bg-mint border border-mint-border text-canopy text-xs font-medium flex items-center gap-1.5 transition-colors"
+            >
+              <Download className="w-3.5 h-3.5 text-teal-dark" /> GeoJSON (footprints)
             </button>
           </div>
         </div>
-        <div className="card">
-          <h3 className="section-title mb-1 flex items-center gap-2"><FileJson className="w-5 h-5 text-teal" /> National results</h3>
-          <p className="text-xs text-muted mb-4">Index of belts and regions, and the cross-belt transfer experiment.</p>
-          <div className="flex flex-wrap gap-2">
-            <a href={`${BASE}/api/real/index`} target="_blank" rel="noreferrer" className="btn-outline py-1.5 text-xs flex items-center gap-1.5">
-              <FileJson className="w-3.5 h-3.5" /> index.json
+
+        <div className="bg-white rounded-xl border border-border shadow-card overflow-hidden">
+          <div className="px-5 py-3.5 bg-mint/40 border-b border-border">
+            <h3 className="font-display font-semibold text-base text-canopy flex items-center gap-2">
+              <FileJson className="w-4 h-4 text-teal-dark" /> National results
+            </h3>
+            <p className="text-xs text-muted mt-0.5">Index of belts, regions, and cross-belt transfer metrics.</p>
+          </div>
+          <div className="p-5 flex flex-wrap gap-2">
+            <a href={`${BASE}/api/real/index`} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-border text-xs font-medium text-foreground flex items-center gap-1.5">
+              <FileJson className="w-3.5 h-3.5 text-teal-dark" /> index.json
             </a>
-            <a href={`${BASE}/api/real/national`} target="_blank" rel="noreferrer" className="btn-outline py-1.5 text-xs flex items-center gap-1.5">
-              <FileJson className="w-3.5 h-3.5" /> national.json
+            <a href={`${BASE}/api/real/national`} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-border text-xs font-medium text-foreground flex items-center gap-1.5">
+              <FileJson className="w-3.5 h-3.5 text-teal-dark" /> national.json
             </a>
-            <a href="/restore" className="btn-outline py-1.5 text-xs flex items-center gap-1.5">
-              <Download className="w-3.5 h-3.5" /> Restoration sites (CSV on Restore page)
-            </a>
+            <Link href="/restore" className="px-3 py-1.5 rounded-lg bg-mint/60 hover:bg-mint border border-mint-border text-xs font-medium text-canopy flex items-center gap-1.5">
+              <Download className="w-3.5 h-3.5 text-teal-dark" /> Restoration sites (CSV on Restore)
+            </Link>
           </div>
         </div>
       </div>
 
-      <div className="card">
-        <h3 className="section-title mb-1 flex items-center gap-2"><FileText className="w-5 h-5 text-muted" /> Original demo pipeline</h3>
-        <p className="text-xs text-muted mb-4">Outputs of the first version (synthetic Vasai–Konkan maps), kept for reference.</p>
-        <div className="flex flex-wrap gap-2">
-          <a href={`${BASE}/api/download/features-csv`} className="btn-outline py-1.5 text-xs flex items-center gap-1.5">
-            <Download className="w-3.5 h-3.5" /> features.csv
+      <div className="bg-white rounded-xl border border-border shadow-card overflow-hidden">
+        <div className="px-5 py-3.5 bg-mint/40 border-b border-border">
+          <h3 className="font-display font-semibold text-base text-canopy flex items-center gap-2">
+            <FileText className="w-4 h-4 text-muted" /> Original demo pipeline
+          </h3>
+          <p className="text-xs text-muted mt-0.5">Outputs of the first version (synthetic Vasai–Konkan maps), kept for reference.</p>
+        </div>
+        <div className="p-5 flex flex-wrap gap-2">
+          <a href={`${BASE}/api/download/features-csv`} className="px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-border text-xs font-medium text-foreground flex items-center gap-1.5">
+            <Download className="w-3.5 h-3.5 text-muted" /> features.csv
           </a>
-          <a href={`${BASE}/api/download/summary-report`} className="btn-outline py-1.5 text-xs flex items-center gap-1.5">
-            <Download className="w-3.5 h-3.5" /> summary_report.txt
+          <a href={`${BASE}/api/download/summary-report`} className="px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-border text-xs font-medium text-foreground flex items-center gap-1.5">
+            <Download className="w-3.5 h-3.5 text-muted" /> summary_report.txt
           </a>
         </div>
       </div>

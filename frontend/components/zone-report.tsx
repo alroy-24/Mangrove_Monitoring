@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { MapPin, X } from "lucide-react";
+import { Loader2, MapPin, X } from "lucide-react";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import DriverBars from "@/components/driver-bars";
 import type { ZoneReport as Report } from "@/lib/api";
@@ -18,9 +18,9 @@ export default function ZoneReport({ report, loading, error, onClose }: {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!report || loading) return;
+    if (!loading && !report) return;
     ref.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [report, loading]);
+  }, [loading, report]);
 
   const history = report
     ? Object.entries(report.history_ha).map(([year, ha]) => ({ year, ha }))
@@ -53,7 +53,19 @@ export default function ZoneReport({ report, loading, error, onClose }: {
       </div>
 
       <div className="p-5">
-      {loading && <div className="h-24 bg-slate-100 rounded-lg animate-pulse" />}
+      {loading && (
+        <div className="space-y-4">
+          <div className="bg-mint/40 border border-mint-border rounded-lg px-4 py-3 flex items-center gap-2.5 text-sm font-medium text-canopy">
+            <Loader2 className="w-4 h-4 text-teal-dark animate-spin flex-shrink-0" />
+            <span>Calculating zone area, risk forecast &amp; drivers…</span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3" aria-hidden="true">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="h-20 rounded-xl bg-slate-100 border border-border animate-pulse" />
+            ))}
+          </div>
+        </div>
+      )}
       {error && !loading && <p className="text-sm text-danger">{error}</p>}
       {report && !loading && (
         <div className="space-y-4">

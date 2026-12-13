@@ -14,10 +14,10 @@ const DriversTab  = dynamic(() => import("@/components/analytics/drivers-tab"), 
 const DownloadTab = dynamic(() => import("@/components/analytics/download-tab"), { ssr: false });
 
 const TABS = [
-  { key: "carbon", label: "Carbon", icon: Leaf, description: "Carbon stock and sequestration of mapped mangrove" },
-  { key: "economic", label: "Economic", icon: IndianRupee, description: "Ecosystem-service value in ₹" },
-  { key: "drivers", label: "Drivers", icon: GitBranch, description: "What goes with loss, pixel by pixel and region by region" },
-  { key: "downloads", label: "Downloads", icon: Download, description: "GeoTIFFs, alerts, JSON" },
+  { key: "carbon", label: "Carbon", icon: Leaf, description: "Carbon stock, annual sequestration & market value" },
+  { key: "economic", label: "Economic", icon: IndianRupee, description: "Ecosystem-service valuation in ₹ Cr/yr" },
+  { key: "drivers", label: "Drivers", icon: GitBranch, description: "Feature deciles & cross-region loss correlations" },
+  { key: "downloads", label: "Downloads", icon: Download, description: "30 m GeoTIFFs, live alerts & JSON summaries" },
 ] as const;
 
 type TabKey = typeof TABS[number]["key"];
@@ -27,42 +27,51 @@ export default function AnalyticsPage() {
   const { data: index } = useApi(real.index);
   const [belt, setBelt] = useBelt();
   const current = TABS.find((t) => t.key === active)!;
-  // Carbon / economic can sum every belt; drivers are per belt
   const scoped = active === "drivers" ? resolveBelt(index?.belts, belt) : (belt === ALL ? ALL : resolveBelt(index?.belts, belt));
 
   return (
     <div className="space-y-6">
-      <div>
-        <div className="flex items-center gap-2 text-muted text-sm font-medium mb-1">
-          <FlaskConical className="w-4 h-4" /> Analytics
+      <div className="rounded-2xl bg-canopy text-white p-6 border border-canopy-light">
+        <div className="flex items-center gap-2 text-emerald-200 text-xs font-semibold uppercase tracking-wider mb-1">
+          <FlaskConical className="w-3.5 h-3.5" /> Data &amp; Analytics
         </div>
-        <h1 className="text-2xl font-bold text-foreground">Data & Analytics</h1>
-        <p className="text-muted text-sm mt-1">
-          Carbon and ecosystem value of the mapped mangrove, what goes with loss, and data downloads.
+        <h1 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
+          Carbon, Value &amp; Loss Drivers
+        </h1>
+        <p className="text-emerald-100/90 text-sm mt-1 max-w-2xl">
+          Quantify blue-carbon storage, ecosystem value in ₹, spatial drivers of mangrove loss, and export raw datasets.
         </p>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {TABS.map(({ key, label, icon: Icon }) => (
-          <button
-            key={key}
-            onClick={() => setActive(key)}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-semibold transition-all ${
-              active === key ? "bg-accent-light text-accent border-accent shadow-sm" : "bg-white border-border text-muted hover:text-foreground"
-            }`}
-          >
-            <Icon className="w-4 h-4" /> {label}
-          </button>
-        ))}
-      </div>
+      <div className="bg-white rounded-xl border border-border shadow-card p-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1 bg-slate-50 border border-border rounded-lg p-1" role="tablist">
+          {TABS.map(({ key, label, icon: Icon }) => {
+            const isActive = active === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setActive(key)}
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors ${
+                  isActive
+                    ? "bg-teal-dark text-white"
+                    : "text-muted hover:text-canopy hover:bg-white"
+                }`}
+              >
+                <Icon className="w-4 h-4" /> {label}
+              </button>
+            );
+          })}
+        </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="flex items-center gap-2 text-sm text-muted">
-          <current.icon className="w-4 h-4" /> {current.description}
-        </span>
-        {index && active !== "downloads" && (
-          <BeltSelect belts={index.belts} value={scoped} onChange={setBelt} allowAll={active !== "drivers"} />
-        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-xs text-muted hidden md:inline">{current.description}</span>
+          {index && active !== "downloads" && (
+            <BeltSelect belts={index.belts} value={scoped} onChange={setBelt} allowAll={active !== "drivers"} />
+          )}
+        </div>
       </div>
 
       <div>
