@@ -73,8 +73,8 @@ export default function DashboardPage() {
 
       {index && (
         <div className="grid lg:grid-cols-5 gap-6">
-          <div className="card border-t-4 border-t-canopy lg:col-span-3 flex flex-col">
-            <div className="flex items-start justify-between gap-3 mb-4">
+          <div className="card border-t-4 border-t-canopy lg:col-span-3 flex flex-col justify-between gap-4">
+            <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="section-title">Mangrove area by belt, {first}–{last}</h2>
                 <p className="text-xs text-muted mt-0.5">
@@ -86,6 +86,10 @@ export default function DashboardPage() {
               </span>
             </div>
             <AreaIndexChart belts={index.belts} years={index.years} gmwLast={index.gmw_last_year} />
+            <div className="bg-slate-50 border border-border rounded-lg px-3 py-2 text-xs text-muted flex flex-wrap items-center justify-between gap-2">
+              <span>1996–2020: Global Mangrove Watch v3</span>
+              <span>2021–2026: GMW 2020 minus Sentinel-2 clearing</span>
+            </div>
           </div>
 
           <div className="card border-t-4 border-t-teal lg:col-span-2 flex flex-col justify-between gap-4 overflow-x-auto">
@@ -116,7 +120,13 @@ export default function DashboardPage() {
                       return (
                         <tr key={b.key} className="border-b border-border last:border-0 hover:bg-slate-50/80 transition-colors">
                           <td className="py-3 pr-2">
-                            <Link href="/risk" className="group flex items-start gap-2.5">
+                            <Link
+                              href={`/risk?belt=${b.key}`}
+                              onClick={() => {
+                                try { window.localStorage.setItem("mangrove.belt", b.key); } catch { /* storage blocked */ }
+                              }}
+                              className="group flex items-start gap-2.5"
+                            >
                               <span className="w-2.5 h-2.5 rounded-full mt-1.5 flex-shrink-0" style={{ background: dotColor }} />
                               <div className="min-w-0 flex-1">
                                 <span className="text-foreground font-medium group-hover:text-canopy transition-colors">

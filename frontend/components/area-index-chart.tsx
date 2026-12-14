@@ -42,8 +42,9 @@ export default function AreaIndexChart({
   const single = belts.length === 1;
 
   return (
-    <ResponsiveContainer width="100%" height={300}>
-      <ComposedChart data={data} margin={{ top: 12, right: 16, left: 0, bottom: 0 }}>
+    <div className="w-full flex-1 min-h-[380px]">
+      <ResponsiveContainer width="100%" height="100%">
+      <ComposedChart data={data} margin={{ top: 24, right: 16, left: 0, bottom: 4 }}>
         <CartesianGrid stroke="#E2E8F0" strokeDasharray="3 3" vertical={false} />
         <XAxis
           dataKey="year"
@@ -58,17 +59,7 @@ export default function AreaIndexChart({
           tickLine={false}
           width={40}
         />
-        <ReferenceLine
-          y={100}
-          stroke="#94A3B8"
-          strokeWidth={1.2}
-          label={{
-            value: `${base} = 100`,
-            position: "insideTopLeft",
-            fontSize: 11,
-            fill: "#64748B",
-          }}
-        />
+        <ReferenceLine y={100} stroke="#94A3B8" strokeWidth={1.2} />
         {gmwLast != null && years[years.length - 1] > gmwLast && (
           <ReferenceLine
             x={String(gmwLast)}
@@ -77,8 +68,9 @@ export default function AreaIndexChart({
             strokeDasharray="4 4"
             label={{
               value: "Sentinel-2 →",
-              position: "insideTopRight",
+              position: "top",
               fontSize: 11,
+              fontWeight: 600,
               fill: "#0F3D2E",
             }}
           />
@@ -96,7 +88,12 @@ export default function AreaIndexChart({
             return [`${v} (${fmtHa(ha)})`, names[String(key)]];
           }}
         />
-        <Legend wrapperStyle={{ fontSize: 12, paddingTop: 6 }} formatter={(key) => names[String(key)]} />
+        <Legend
+          iconType="circle"
+          iconSize={8}
+          wrapperStyle={{ fontSize: 12, paddingTop: 12, lineHeight: "20px" }}
+          formatter={(key) => names[String(key)]}
+        />
         {belts.map((b) => {
           const color = single ? "#0F766E" : BELT_COLOR[b.key];
           return single ? (
@@ -118,14 +115,15 @@ export default function AreaIndexChart({
               type="monotone"
               dataKey={b.key}
               stroke={color}
-              strokeWidth={2.5}
-              dot={{ r: 3, fill: color, strokeWidth: 0 }}
+              strokeWidth={2.2}
+              dot={{ r: 2.5, fill: color, strokeWidth: 0 }}
               activeDot={{ r: 5 }}
               isAnimationActive={false}
             />
           );
         })}
       </ComposedChart>
-    </ResponsiveContainer>
+      </ResponsiveContainer>
+    </div>
   );
 }

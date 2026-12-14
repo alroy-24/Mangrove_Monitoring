@@ -28,6 +28,12 @@ export function useBelt(defaultBelt = "konkan"): [string, (b: string) => void] {
   const [belt, setBelt] = useState(defaultBelt);
   useEffect(() => {
     try {
+      const q = new URLSearchParams(window.location.search).get("belt");
+      if (q) {
+        setBelt(q);
+        window.localStorage.setItem(KEY, q);
+        return;
+      }
       const saved = window.localStorage.getItem(KEY);
       if (saved) setBelt(saved);
     } catch { /* storage blocked */ }

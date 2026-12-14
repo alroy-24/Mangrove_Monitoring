@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Radar, Play, Pause, RotateCcw, Satellite, CloudRain, CircleCheck, Bell, ListChecks, ArrowRight, ChevronDown, Check, Clock, AlertTriangle, ShieldCheck, XCircle, Trash2, Info, MapPin } from "lucide-react";
+import { Radar, Play, Pause, RotateCcw, Satellite, CloudRain, CircleCheck, Bell, ArrowRight, ChevronDown, Check, Clock, AlertTriangle, ShieldCheck, XCircle, Trash2, Info, MapPin } from "lucide-react";
 import LiveMap from "@/components/live-map";
 import AlertDetail from "@/components/alert-detail";
 import RiskCheckCard from "@/components/risk-check-card";
@@ -11,12 +11,11 @@ import { TRIAGE_KEYS, TRIAGE_STYLE, TriageBadge, byReviewOrder, triageKey } from
 import type { TriageKey } from "@/components/triage";
 import { live } from "@/lib/api";
 import type {
-  LiveAlert, LiveMode, LiveRegion, LiveRegionState, LiveScene, LiveStatus, TelegramStatus, TriageStatus, WatchZone,
+  LiveAlert, LiveMode, LiveRegion, LiveRegionState, LiveScene, LiveStatus, TelegramStatus, WatchZone,
   ZoneBounds,
 } from "@/lib/api";
 import { STATUS_META, fmtArea, fmtDate } from "@/components/live-alert-style";
-import { LANGS, useLang, useT } from "@/lib/i18n";
-import type { Lang } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
 
 function fmtTime(iso: string | null) {
   if (!iso) return "—";
@@ -69,7 +68,6 @@ export default function LivePage() {
   const [feedView, setFeedView]     = useState<FeedView>("newest");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [queueFilter, setQueueFilter] = useState<TriageKey | null>(null);  // null = every category
-  const [triage, setTriage]         = useState<TriageStatus | null>(null);
   const [drawerId, setDrawerId]     = useState<number | null>(null);
   const [modal, setModal]           = useState<ModalConfig | null>(null);
   const regionRef = useRef<string | null>(null);
@@ -105,7 +103,6 @@ export default function LivePage() {
     } catch {
       setError("Cannot reach the backend — is it running?");
     }
-    live.triage().then(setTriage).catch(() => setTriage(null));
   }, []);
 
   useEffect(() => {
@@ -125,7 +122,6 @@ export default function LivePage() {
     });
     es.addEventListener("zones", e => setZones(JSON.parse((e as MessageEvent).data)));
     es.addEventListener("telegram", e => setTelegram(JSON.parse((e as MessageEvent).data)));
-    es.addEventListener("triage", e => setTriage(JSON.parse((e as MessageEvent).data)));
     es.addEventListener("reset", e => {
       setStatus(JSON.parse((e as MessageEvent).data));
       setAlerts({});
